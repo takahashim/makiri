@@ -51,7 +51,9 @@ pub fn aset(h: RHash, k: impl ReprValue, v: impl ReprValue) -> Result<(), Error>
     raw::hash_aset(h, k.as_value(), v.as_value())
 }
 
-/// An Integer.
+/// An Integer. Inlined, so a Fixnum is its bits at the call, with no call
+/// (`raw::int_from_i64`).
+#[inline]
 pub fn int(ruby: &Ruby, n: i64) -> Result<Integer, Error> {
     raw::int_from_i64(ruby, n)
 }
@@ -75,12 +77,15 @@ pub fn int_from_decimal(ruby: &Ruby, digits: &[u8]) -> Result<Integer, Error> {
     raw::str_to_inum(crate::string::binary_str(ruby, digits)?)
 }
 
-/// An Integer from an unsigned value.
+/// An Integer from an unsigned value, inlined as [`int`].
+#[inline]
 pub(crate) fn uint(ruby: &Ruby, n: u64) -> Result<Integer, Error> {
     raw::int_from_u64(ruby, n)
 }
 
-/// A Float.
+/// A Float, inlined as [`int`]: a flonum is its bits at the call
+/// (`raw::float_new`).
+#[inline]
 pub fn float(ruby: &Ruby, f: f64) -> Result<Float, Error> {
     raw::float_new(ruby, f)
 }

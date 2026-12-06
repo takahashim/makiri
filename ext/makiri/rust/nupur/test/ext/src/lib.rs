@@ -431,6 +431,19 @@ fn float_of_bits(ruby: &Ruby, bits: Value) -> Result<Value, Error> {
     Ok(nupur::build::float(ruby, f64::from_bits(bits))?.as_value())
 }
 
+/// `n` read as an `i64` and made again through `build::int` - a Fixnum
+/// built from its bits, a Bignum otherwise.
+fn int_of(ruby: &Ruby, n: Value) -> Result<Value, Error> {
+    let n = integer_arg(n)?.to_i64()?;
+    Ok(nupur::build::int(ruby, n)?.as_value())
+}
+
+/// `n` read as a `u64` and made again through `build::uint` (a `u64`'s
+/// `IntoValue`, as `build::uint` is crate-private), as `int_of`.
+fn uint_of(_: &Ruby, n: Value) -> Result<u64, Error> {
+    integer_arg(n)?.to_u64()
+}
+
 /// `[a, b, c]` through `build::ary_from`, then `d, e` through `ary_cat`.
 fn ary_bulk(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
     let a = nupur::build::ary_from(ruby, args.get(..3).unwrap_or_default())?;
@@ -612,6 +625,8 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     m.define_module_function("symbol_name", function!(symbol_name, 1))?;
     m.define_module_function("send_public", function!(send_public, -1))?;
     m.define_module_function("float_of_bits", function!(float_of_bits, 1))?;
+    m.define_module_function("int_of", function!(int_of, 1))?;
+    m.define_module_function("uint_of", function!(uint_of, 1))?;
     m.define_module_function("lent_sum", function!(lent_sum, 1))?;
     m.define_module_function("locked_len", function!(locked_len, 1))?;
     m.define_module_function("knows_utf8", function!(knows_utf8, 1))?;

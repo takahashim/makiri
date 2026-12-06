@@ -347,6 +347,22 @@ RSpec.describe "nupur" do
       expect(NupurTest.float_of_bits(bits(Float::NAN))).to be_nan
     end
 
+    it "makes the same Integer Ruby makes, a Fixnum where Ruby's is one" do
+      # A Fixnum's edge: 2**62 where a long is 64 bits, 2**30 on Windows.
+      edges = [2**30, 2**62].flat_map { [_1 - 1, _1, -_1, -_1 - 1] }
+      signed = [0, 1, -1, 2**63 - 1, -2**63] + edges
+      signed.each do |n|
+        made = NupurTest.int_of(n)
+        expect(made).to eq(n)
+        expect(made.equal?(n)).to eq(n.equal?(n + 0))
+      end
+      ([0, 1, 2**63 - 1, 2**63, 2**64 - 1] + edges.select(&:positive?)).each do |n|
+        made = NupurTest.uint_of(n)
+        expect(made).to eq(n)
+        expect(made.equal?(n)).to eq(n.equal?(n + 0))
+      end
+    end
+
     it "makes an Array of several values, and appends several, in one call each" do
       expect(NupurTest.ary_bulk(1, "b", :c, nil, 2.5)).to eq([1, "b", :c, nil, 2.5])
       expect(NupurTest.ary_bulk).to eq([])
