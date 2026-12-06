@@ -100,7 +100,7 @@ fn yield_triples(ruby: &Ruby, n: Value) -> Result<i64, Error> {
             nupur::build::int(ruby, 10 * i)?.as_value(),
             nupur::build::int(ruby, 100 * i)?.as_value(),
         ];
-        nupur::rb::method::yield_values(ruby, &vals)?;
+        nupur::rb::method::yield_values(ruby, vals)?;
     }
     Ok(n)
 }
@@ -116,7 +116,7 @@ fn yield_strings(ruby: &Ruby, n: Value) -> Result<i64, Error> {
             nupur::string::utf8_str(ruby, "second")?.as_value(),
             nupur::string::utf8_str(ruby, "third")?.as_value(),
         ];
-        nupur::rb::method::yield_values(ruby, &vals)?;
+        nupur::rb::method::yield_values(ruby, vals)?;
     }
     Ok(n)
 }
@@ -130,12 +130,12 @@ fn yield_hash_last(ruby: &Ruby) -> Result<Value, Error> {
         nupur::build::int(ruby, 2)?,
     )?;
     let vals = [nupur::build::int(ruby, 1)?.as_value(), h.as_value()];
-    nupur::rb::method::yield_values(ruby, &vals)
+    nupur::rb::method::yield_values(ruby, vals)
 }
 
 /// Yield no values at all; what the block answered.
 fn yield_nothing(ruby: &Ruby) -> Result<Value, Error> {
-    nupur::rb::method::yield_values(ruby, &[])
+    nupur::rb::method::yield_values(ruby, [])
 }
 
 /// Yield once and drop what came back: the trampoline must still resume an

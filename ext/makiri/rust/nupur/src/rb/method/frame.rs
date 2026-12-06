@@ -43,11 +43,11 @@ pub fn yield_value(ruby: &Ruby, v: Value) -> Result<Value, Error> {
 /// Every value is positional, as `rb_yield_values2` passes them: a trailing
 /// Hash is the last argument, never `**` keywords.
 ///
-/// The values must be where the GC sees them for the whole call: a slice of
-/// locals (an array on the stack), not one borrowed from a heap buffer, whose
-/// values nothing marks. The block may allocate before Ruby has copied them,
-/// as it does for a lambda or a `Method`. `ruby_value_on_heap` refuses the
-/// heap buffer where the lints run; elsewhere this is the caller's to keep.
+/// The values are taken as an array by value, not a slice, so the C call
+/// reads them from this call's own stack, where the GC's scan sees them for
+/// as long as the block runs - and the block may allocate before Ruby has
+/// copied them, as it does for a lambda or a `Method`. The count is fixed
+/// where the call is written, as `yield a, b, c`'s is.
 #[inline]
 #[cfg_attr(
     dylint_lib = "nupur_lints",
@@ -56,7 +56,7 @@ pub fn yield_value(ruby: &Ruby, v: Value) -> Result<Value, Error> {
         reason = "a method's yield of several values; each caller's own allow says why"
     )
 )]
-pub fn yield_values(ruby: &Ruby, vals: &[Value]) -> Result<Value, Error> {
+pub fn yield_values<const N: usize>(ruby: &Ruby, vals: [Value; N]) -> Result<Value, Error> {
     crate::raw::yield_values(ruby, vals)
 }
 

@@ -31,12 +31,14 @@ pub(crate) fn yield_value(_: &Ruby, v: Value) -> Result<Value, Error> {
         reason = "rb_yield_values2: the wrapper `rb::method::yield_values` is, and its callers allow it"
     )
 )]
-pub(crate) fn yield_values(_: &Ruby, vals: &[Value]) -> Result<Value, Error> {
-    let argc = c_len(vals.len(), "too many values to yield")?;
-    /* `Value` is transparent over `VALUE`, so the slice is the C array. The
-     * GC sees the values only because the caller keeps them where the stack
-     * scan finds them (`rb::method::yield_values`'s rule); the type does not
-     * say so. */
+pub(crate) fn yield_values<const N: usize>(_: &Ruby, vals: [Value; N]) -> Result<Value, Error> {
+    /* `N` is a constant, so this folds away; the check stays for the rule
+     * that a C integer is made only through a checked conversion. */
+    let argc = c_len(N, "too many values to yield")?;
+    /* `Value` is transparent over `VALUE`, so the array is the C array. It is
+     * this frame's own, taken by value, so it is on the stack, where the GC's
+     * scan sees the values, until `rb_yield_values2` returns: wherever the
+     * caller kept them, the C call never reads them from a heap buffer. */
     let argv = vals.as_ptr().cast::<nupur_sys::value::Value>();
     let out = call(|inside| unsafe { nupur_sys::raising::rb_yield_values2(inside, argc, argv) })?;
     Ok(Value::from_sys(out))
