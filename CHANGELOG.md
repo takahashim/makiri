@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.17.1] - 2026-12-06
+
+### Changed
+
+* A method that answers an Integer or a Float (`NodeSet#length`,
+  `Node#line`, an XPath number, ...) makes it without a function call when
+  it fits Ruby's immediate value, as nearly every one does. No change in
+  what any method answers.
+
 ## [0.17.0] - 2026-11-26
 
 The same code as 0.17.0.rc3. What changed since 0.16.0 is in the
