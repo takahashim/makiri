@@ -191,6 +191,13 @@ pub(crate) fn float_new(ruby: &Ruby, f: f64) -> Result<Float, Error> {
     if let Some(v) = ruby.sys().flonum(f) {
         return Ok(Float::from_known(Value::from_sys(v)));
     }
+    heap_float(ruby, f)
+}
+
+/// [`float_new`] past a flonum, out of line as [`bignum_from_i64`].
+#[cold]
+#[inline(never)]
+fn heap_float(_: &Ruby, f: f64) -> Result<Float, Error> {
     let v = call_allocating(|inside| unsafe { nupur_sys::raising::rb_float_new(inside, f) })?;
     typed(v, Float::from_value, "a C call made no Float")
 }

@@ -83,7 +83,9 @@ pub(crate) fn uint(ruby: &Ruby, n: u64) -> Result<Integer, Error> {
     raw::int_from_u64(ruby, n)
 }
 
-/// A Float.
+/// A Float, inlined as [`int`]: a flonum is its bits at the call
+/// (`raw::float_new`).
+#[inline]
 pub fn float(ruby: &Ruby, f: f64) -> Result<Float, Error> {
     raw::float_new(ruby, f)
 }
