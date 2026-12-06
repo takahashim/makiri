@@ -91,6 +91,53 @@ fn yield_each(ruby: &Ruby, n: Value) -> Result<i64, Error> {
     Ok(n)
 }
 
+/// Yield `(i, 10 * i, 100 * i)` for `i` in `0..n`, as three arguments; `n`.
+fn yield_triples(ruby: &Ruby, n: Value) -> Result<i64, Error> {
+    let n = integer_arg(n)?.to_i64()?;
+    for i in 0..n {
+        let vals = [
+            nupur::build::int(ruby, i)?.as_value(),
+            nupur::build::int(ruby, 10 * i)?.as_value(),
+            nupur::build::int(ruby, 100 * i)?.as_value(),
+        ];
+        nupur::rb::method::yield_values(ruby, vals)?;
+    }
+    Ok(n)
+}
+
+/// Yield three fresh Strings, `n` times, as three arguments; `n`. Each is
+/// made after the one before it, so under `GC.stress` a value the GC could
+/// not see would be gone by the time it is yielded.
+fn yield_strings(ruby: &Ruby, n: Value) -> Result<i64, Error> {
+    let n = integer_arg(n)?.to_i64()?;
+    for _ in 0..n {
+        let vals = [
+            nupur::string::utf8_str(ruby, "first")?.as_value(),
+            nupur::string::utf8_str(ruby, "second")?.as_value(),
+            nupur::string::utf8_str(ruby, "third")?.as_value(),
+        ];
+        nupur::rb::method::yield_values(ruby, vals)?;
+    }
+    Ok(n)
+}
+
+/// Yield `1, {k: 2}`: a trailing Hash, which goes as a positional argument.
+fn yield_hash_last(ruby: &Ruby) -> Result<Value, Error> {
+    let h = nupur::build::hash(ruby)?;
+    nupur::build::aset(
+        h,
+        nupur::build::symbol(ruby, "k")?,
+        nupur::build::int(ruby, 2)?,
+    )?;
+    let vals = [nupur::build::int(ruby, 1)?.as_value(), h.as_value()];
+    nupur::rb::method::yield_values(ruby, vals)
+}
+
+/// Yield no values at all; what the block answered.
+fn yield_nothing(ruby: &Ruby) -> Result<Value, Error> {
+    nupur::rb::method::yield_values(ruby, [])
+}
+
 /// Yield once and drop what came back: the trampoline must still resume an
 /// exit.
 fn drop_exit(ruby: &Ruby) {
@@ -535,6 +582,10 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     m.define_module_function("arg_error", function!(arg_error, 0))?;
     m.define_module_function("panic_in", function!(panic_in, 2))?;
     m.define_module_function("yield_each", function!(yield_each, 1))?;
+    m.define_module_function("yield_triples", function!(yield_triples, 1))?;
+    m.define_module_function("yield_strings", function!(yield_strings, 1))?;
+    m.define_module_function("yield_nothing", function!(yield_nothing, 0))?;
+    m.define_module_function("yield_hash_last", function!(yield_hash_last, 0))?;
     m.define_module_function("drop_exit", function!(drop_exit, 0))?;
     m.define_module_function("read_text", function!(read_text, 1))?;
     m.define_module_function("raise_builtin", function!(raise_builtin, 1))?;

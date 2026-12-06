@@ -31,7 +31,9 @@ use super::value::Value;
 
 // What a method asks of the call it is running: its block, its keywords.
 mod frame;
-pub use frame::{block_given, keyword_given, yield_dropping_error_for_test, yield_value};
+pub use frame::{
+    block_given, keyword_given, yield_dropping_error_for_test, yield_value, yield_values,
+};
 
 /// The token, made where Ruby has called in with the GVL held: private to
 /// this module, so only its two entries, [`finish`] and [`run_init`], can make

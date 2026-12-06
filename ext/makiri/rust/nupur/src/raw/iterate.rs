@@ -19,6 +19,31 @@ pub(crate) fn yield_value(_: &Ruby, v: Value) -> Result<Value, Error> {
     Ok(Value::from_sys(out))
 }
 
+/// `rb_yield_values2`: [`yield_value`] with `vals` as the block's separate
+/// arguments - what `yield a, b, c` passes, where one Array would be a single
+/// argument the block destructures (and a lambda would refuse). Every value
+/// is positional: a trailing Hash is never keywords. The block's exits come
+/// back as `Err`, as [`yield_value`]'s.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    expect(
+        runs_callers_ruby,
+        reason = "rb_yield_values2: the wrapper `rb::method::yield_values` is, and its callers allow it"
+    )
+)]
+pub(crate) fn yield_values<const N: usize>(_: &Ruby, vals: [Value; N]) -> Result<Value, Error> {
+    /* `N` is a constant, so this folds away; the check stays for the rule
+     * that a C integer is made only through a checked conversion. */
+    let argc = c_len(N, "too many values to yield")?;
+    /* `Value` is transparent over `VALUE`, so the array is the C array. It is
+     * this frame's own, taken by value, so it is on the stack, where the GC's
+     * scan sees the values, until `rb_yield_values2` returns: wherever the
+     * caller kept them, the C call never reads them from a heap buffer. */
+    let argv = vals.as_ptr().cast::<nupur_sys::value::Value>();
+    let out = call(|inside| unsafe { nupur_sys::raising::rb_yield_values2(inside, argc, argv) })?;
+    Ok(Value::from_sys(out))
+}
+
 /// [`yield_value`], and what the block's exit or exception came back as
 /// DROPPED (`rb::method::yield_dropping_error_for_test`).
 #[doc(hidden)]

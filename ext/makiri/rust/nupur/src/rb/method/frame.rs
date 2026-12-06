@@ -1,5 +1,5 @@
 //! What a method asks of the call it is running - whether it was given a
-//! block or keywords - and the yield to that block. Each reads the current
+//! block or keywords - and the yields to that block. Each reads the current
 //! control frame, so it answers for a method only from its own body.
 
 #![allow(unsafe_code)]
@@ -27,11 +27,37 @@ pub fn block_given(ruby: &Ruby) -> bool {
     dylint_lib = "nupur_lints",
     expect(
         runs_callers_ruby,
-        reason = "the one way a method yields to its block; each caller's own allow says why"
+        reason = "a method's yield of one value; each caller's own allow says why"
     )
 )]
 pub fn yield_value(ruby: &Ruby, v: Value) -> Result<Value, Error> {
     crate::raw::yield_value(ruby, v)
+}
+
+/// Yield `vals` to the method's block as separate arguments
+/// (`rb_yield_values2`): `yield a, b, c` in Ruby. One Array passed to
+/// [`yield_value`] is one argument instead, which a block destructures but a
+/// lambda refuses, and which is an allocation per call. The block's exits are
+/// [`yield_value`]'s, and so is the `allow` each call needs.
+///
+/// Every value is positional, as `rb_yield_values2` passes them: a trailing
+/// Hash is the last argument, never `**` keywords.
+///
+/// The values are taken as an array by value, not a slice, so the C call
+/// reads them from this call's own stack, where the GC's scan sees them for
+/// as long as the block runs - and the block may allocate before Ruby has
+/// copied them, as it does for a lambda or a `Method`. The count is fixed
+/// where the call is written, as `yield a, b, c`'s is.
+#[inline]
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    expect(
+        runs_callers_ruby,
+        reason = "a method's yield of several values; each caller's own allow says why"
+    )
+)]
+pub fn yield_values<const N: usize>(ruby: &Ruby, vals: [Value; N]) -> Result<Value, Error> {
+    crate::raw::yield_values(ruby, vals)
 }
 
 /// [`yield_value`], and what the block's exit or exception came back as

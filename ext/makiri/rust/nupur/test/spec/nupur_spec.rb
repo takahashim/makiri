@@ -54,6 +54,47 @@ RSpec.describe "nupur" do
       expect { NupurTest.yield_each(3) { raise IOError, "from the block" } }.to raise_error(IOError, "from the block")
     end
 
+    it "passes several values as separate arguments, and their exits as they left" do
+      seen = []
+      expect(NupurTest.yield_triples(3) { |a, b, c| seen << [a, b, c] }).to eq(3)
+      expect(seen).to eq([[0, 0, 0], [1, 10, 100], [2, 20, 200]])
+
+      lambda_seen = []
+      NupurTest.yield_triples(2, &->(a, b, c) { lambda_seen << (a + b + c) })
+      expect(lambda_seen).to eq([0, 111])
+
+      expect(NupurTest.yield_triples(5) { |a, *| break a if a == 1 }).to eq(1)
+      expect(catch(:out) { NupurTest.yield_triples(3) { throw :out, :thrown } }).to eq(:thrown)
+      expect { NupurTest.yield_triples(3) { raise IOError, "from the block" } }.to raise_error(IOError, "from the block")
+      expect { NupurTest.yield_triples(1, &->(a) { a }) }.to raise_error(ArgumentError, /given 3, expected 1/)
+    end
+
+    it "yields no values when given none" do
+      expect(NupurTest.yield_nothing { |*args| args }).to eq([])
+    end
+
+    it "keeps the values it yields alive under GC.stress" do
+      seen = []
+      GC.stress = true
+      begin
+        NupurTest.yield_strings(5, &->(a, b, c) { seen << [a, b, c].join(",") })
+      ensure
+        GC.stress = false
+      end
+      expect(seen).to eq(Array.new(5, "first,second,third"))
+    end
+
+    it "raises LocalJumpError when no block is given" do
+      expect { NupurTest.yield_triples(1) }.to raise_error(LocalJumpError)
+      expect { NupurTest.yield_nothing }.to raise_error(LocalJumpError)
+    end
+
+    it "passes a trailing Hash as a positional argument, never keywords" do
+      got = nil
+      NupurTest.yield_hash_last { |a, h = :none, k: :unset| got = [a, h, k] }
+      expect(got).to eq([1, { k: 2 }, :unset])
+    end
+
     it "is resumed even when the method dropped it" do
       expect(catch(:out) { NupurTest.drop_exit { throw :out, :kept } ; :lost }).to eq(:kept)
     end
