@@ -39,6 +39,15 @@ pub fn yield_value(ruby: &Ruby, v: Value) -> Result<Value, Error> {
 /// [`yield_value`] is one argument instead, which a block destructures but a
 /// lambda refuses, and which is an allocation per call. The block's exits are
 /// [`yield_value`]'s, and so is the `allow` each call needs.
+///
+/// Every value is positional, as `rb_yield_values2` passes them: a trailing
+/// Hash is the last argument, never `**` keywords.
+///
+/// The values must be where the GC sees them for the whole call: a slice of
+/// locals (an array on the stack), not one borrowed from a heap buffer, whose
+/// values nothing marks. The block may allocate before Ruby has copied them,
+/// as it does for a lambda or a `Method`. `ruby_value_on_heap` refuses the
+/// heap buffer where the lints run; elsewhere this is the caller's to keep.
 #[inline]
 #[cfg_attr(
     dylint_lib = "nupur_lints",

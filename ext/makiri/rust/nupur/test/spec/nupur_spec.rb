@@ -73,6 +73,28 @@ RSpec.describe "nupur" do
       expect(NupurTest.yield_nothing { |*args| args }).to eq([])
     end
 
+    it "keeps the values it yields alive under GC.stress" do
+      seen = []
+      GC.stress = true
+      begin
+        NupurTest.yield_strings(5, &->(a, b, c) { seen << [a, b, c].join(",") })
+      ensure
+        GC.stress = false
+      end
+      expect(seen).to eq(Array.new(5, "first,second,third"))
+    end
+
+    it "raises LocalJumpError when no block is given" do
+      expect { NupurTest.yield_triples(1) }.to raise_error(LocalJumpError)
+      expect { NupurTest.yield_nothing }.to raise_error(LocalJumpError)
+    end
+
+    it "passes a trailing Hash as a positional argument, never keywords" do
+      got = nil
+      NupurTest.yield_hash_last { |a, h = :none, k: :unset| got = [a, h, k] }
+      expect(got).to eq([1, { k: 2 }, :unset])
+    end
+
     it "is resumed even when the method dropped it" do
       expect(catch(:out) { NupurTest.drop_exit { throw :out, :kept } ; :lost }).to eq(:kept)
     end

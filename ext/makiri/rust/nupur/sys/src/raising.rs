@@ -19,9 +19,10 @@
 
 #![allow(unsafe_code)]
 #![allow(clippy::missing_safety_doc)]
-/* The ones that run the caller's Ruby (`rb_funcallv`, `rb_yield`, `rb_yield_values2`) only pass
- * the call on: the lint names each wrapper by the function it wraps, and the
- * sanctioned call of it is an `allow` where Nupur makes it. */
+/* The ones that run the caller's Ruby (those `runs_callers_ruby` names: a
+ * call of a method, `respond_to?`, a yield) only pass the call on: the lint
+ * names each wrapper by the function it wraps, and the sanctioned call of it
+ * is an `allow` where Nupur makes it. */
 #![cfg_attr(
     dylint_lib = "nupur_lints",
     expect(

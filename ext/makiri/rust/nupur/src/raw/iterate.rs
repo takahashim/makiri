@@ -21,8 +21,9 @@ pub(crate) fn yield_value(_: &Ruby, v: Value) -> Result<Value, Error> {
 
 /// `rb_yield_values2`: [`yield_value`] with `vals` as the block's separate
 /// arguments - what `yield a, b, c` passes, where one Array would be a single
-/// argument the block destructures (and a lambda would refuse). The block's
-/// exits come back as `Err`, as [`yield_value`]'s.
+/// argument the block destructures (and a lambda would refuse). Every value
+/// is positional: a trailing Hash is never keywords. The block's exits come
+/// back as `Err`, as [`yield_value`]'s.
 #[cfg_attr(
     dylint_lib = "nupur_lints",
     expect(
@@ -32,8 +33,10 @@ pub(crate) fn yield_value(_: &Ruby, v: Value) -> Result<Value, Error> {
 )]
 pub(crate) fn yield_values(_: &Ruby, vals: &[Value]) -> Result<Value, Error> {
     let argc = c_len(vals.len(), "too many values to yield")?;
-    /* `Value` is transparent over `VALUE`, so the slice is the C array. It is
-     * the caller's, on its stack, where the GC sees the values. */
+    /* `Value` is transparent over `VALUE`, so the slice is the C array. The
+     * GC sees the values only because the caller keeps them where the stack
+     * scan finds them (`rb::method::yield_values`'s rule); the type does not
+     * say so. */
     let argv = vals.as_ptr().cast::<nupur_sys::value::Value>();
     let out = call(|inside| unsafe { nupur_sys::raising::rb_yield_values2(inside, argc, argv) })?;
     Ok(Value::from_sys(out))
