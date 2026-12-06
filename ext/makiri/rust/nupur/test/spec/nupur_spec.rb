@@ -66,7 +66,7 @@ RSpec.describe "nupur" do
       expect(NupurTest.yield_triples(5) { |a, *| break a if a == 1 }).to eq(1)
       expect(catch(:out) { NupurTest.yield_triples(3) { throw :out, :thrown } }).to eq(:thrown)
       expect { NupurTest.yield_triples(3) { raise IOError, "from the block" } }.to raise_error(IOError, "from the block")
-      expect { NupurTest.yield_triples(1, &->(a) { a }) }.to raise_error(ArgumentError)
+      expect { NupurTest.yield_triples(1, &->(a) { a }) }.to raise_error(ArgumentError, /given 3, expected 1/)
     end
 
     it "yields no values when given none" do

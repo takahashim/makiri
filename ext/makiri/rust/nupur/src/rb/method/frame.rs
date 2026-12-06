@@ -1,5 +1,5 @@
 //! What a method asks of the call it is running - whether it was given a
-//! block or keywords - and the yield to that block. Each reads the current
+//! block or keywords - and the yields to that block. Each reads the current
 //! control frame, so it answers for a method only from its own body.
 
 #![allow(unsafe_code)]
@@ -27,7 +27,7 @@ pub fn block_given(ruby: &Ruby) -> bool {
     dylint_lib = "nupur_lints",
     expect(
         runs_callers_ruby,
-        reason = "the one way a method yields to its block; each caller's own allow says why"
+        reason = "a method's yield of one value; each caller's own allow says why"
     )
 )]
 pub fn yield_value(ruby: &Ruby, v: Value) -> Result<Value, Error> {
