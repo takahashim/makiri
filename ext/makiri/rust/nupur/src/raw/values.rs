@@ -153,6 +153,14 @@ pub(crate) fn int_from_i64(ruby: &Ruby, n: i64) -> Result<Integer, Error> {
     if let Some(v) = ruby.sys().fixnum(n) {
         return Ok(Integer::from_known(Value::from_sys(v)));
     }
+    bignum_from_i64(ruby, n)
+}
+
+/// [`int_from_i64`] past a Fixnum, out of line: the Fixnum path, inlined
+/// where an Integer is made, then holds no protected call.
+#[cold]
+#[inline(never)]
+fn bignum_from_i64(_: &Ruby, n: i64) -> Result<Integer, Error> {
     let v = call_allocating(|inside| unsafe { nupur_sys::raising::rb_ll2inum(inside, n) })?;
     typed(v, Integer::from_value, "a C call made no Integer")
 }
@@ -164,6 +172,13 @@ pub(crate) fn int_from_u64(ruby: &Ruby, n: u64) -> Result<Integer, Error> {
     if let Some(v) = ruby.sys().posfixnum(n) {
         return Ok(Integer::from_known(Value::from_sys(v)));
     }
+    bignum_from_u64(ruby, n)
+}
+
+/// [`int_from_u64`] past a Fixnum, out of line as [`bignum_from_i64`].
+#[cold]
+#[inline(never)]
+fn bignum_from_u64(_: &Ruby, n: u64) -> Result<Integer, Error> {
     let v = call_allocating(|inside| unsafe { nupur_sys::raising::rb_ull2inum(inside, n) })?;
     typed(v, Integer::from_value, "a C call made no Integer")
 }
