@@ -141,10 +141,12 @@ pub const CALLERS_RUBY_RUNNERS: &[&str] = &[
     "nupur::raw::define::call_public",
     "nupur::raw::define::respond_to",
     "nupur::raw::iterate::yield_value",
+    "nupur::raw::iterate::yield_values",
     "nupur::rb::call::public_method",
     "nupur::rb::call::responds_to",
     "nupur::rb::call::call_method",
     "nupur::rb::method::frame::yield_value",
+    "nupur::rb::method::frame::yield_values",
 ];
 
 /// The layer's functions that run their last argument, a closure, with the

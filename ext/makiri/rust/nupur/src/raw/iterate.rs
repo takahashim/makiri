@@ -19,6 +19,26 @@ pub(crate) fn yield_value(_: &Ruby, v: Value) -> Result<Value, Error> {
     Ok(Value::from_sys(out))
 }
 
+/// `rb_yield_values2`: [`yield_value`] with `vals` as the block's separate
+/// arguments - what `yield a, b, c` passes, where one Array would be a single
+/// argument the block destructures (and a lambda would refuse). The block's
+/// exits come back as `Err`, as [`yield_value`]'s.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    expect(
+        runs_callers_ruby,
+        reason = "rb_yield_values2: the wrapper `rb::method::yield_values` is, and its callers allow it"
+    )
+)]
+pub(crate) fn yield_values(_: &Ruby, vals: &[Value]) -> Result<Value, Error> {
+    let argc = c_len(vals.len(), "too many values to yield")?;
+    /* `Value` is transparent over `VALUE`, so the slice is the C array. It is
+     * the caller's, on its stack, where the GC sees the values. */
+    let argv = vals.as_ptr().cast::<nupur_sys::value::Value>();
+    let out = call(|inside| unsafe { nupur_sys::raising::rb_yield_values2(inside, argc, argv) })?;
+    Ok(Value::from_sys(out))
+}
+
 /// [`yield_value`], and what the block's exit or exception came back as
 /// DROPPED (`rb::method::yield_dropping_error_for_test`).
 #[doc(hidden)]

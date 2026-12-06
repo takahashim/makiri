@@ -19,7 +19,7 @@
 
 #![allow(unsafe_code)]
 #![allow(clippy::missing_safety_doc)]
-/* The two that run the caller's Ruby (`rb_funcallv`, `rb_yield`) only pass
+/* The ones that run the caller's Ruby (`rb_funcallv`, `rb_yield`, `rb_yield_values2`) only pass
  * the call on: the lint names each wrapper by the function it wraps, and the
  * sanctioned call of it is an `allow` where Nupur makes it. */
 #![cfg_attr(
@@ -215,6 +215,7 @@ raising! {
     fn rb_undef_alloc_func(klass: Value);
     fn rb_utf8_str_new(ptr: *const core::ffi::c_char, len: core::ffi::c_long) -> Value;
     fn rb_yield(val: Value) -> Value;
+    fn rb_yield_values2(argc: core::ffi::c_int, argv: *const Value) -> Value;
 }
 
 /// `rb_exc_raise`, inside the protection: raise `exc`. Raises, by design.

@@ -34,6 +34,23 @@ pub fn yield_value(ruby: &Ruby, v: Value) -> Result<Value, Error> {
     crate::raw::yield_value(ruby, v)
 }
 
+/// Yield `vals` to the method's block as separate arguments
+/// (`rb_yield_values2`): `yield a, b, c` in Ruby. One Array passed to
+/// [`yield_value`] is one argument instead, which a block destructures but a
+/// lambda refuses, and which is an allocation per call. The block's exits are
+/// [`yield_value`]'s, and so is the `allow` each call needs.
+#[inline]
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    expect(
+        runs_callers_ruby,
+        reason = "a method's yield of several values; each caller's own allow says why"
+    )
+)]
+pub fn yield_values(ruby: &Ruby, vals: &[Value]) -> Result<Value, Error> {
+    crate::raw::yield_values(ruby, vals)
+}
+
 /// [`yield_value`], and what the block's exit or exception came back as
 /// DROPPED: a test suite's stand-in for a method that loses an `Err`, to
 /// check that the trampoline still resumes the exit. Here, in the layer,

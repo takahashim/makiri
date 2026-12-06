@@ -137,5 +137,6 @@ fn callers_ruby(
     crate::raw::call_public(v, id, &[])?; //~ runs_callers_ruby
     crate::raw::respond_to(v, id)?; //~ runs_callers_ruby
     crate::raw::yield_value(ruby, v)?; //~ runs_callers_ruby
+    crate::raw::yield_values(ruby, &[v, v])?; //~ runs_callers_ruby
     Ok(())
 }
