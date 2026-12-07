@@ -13,7 +13,7 @@ bundle exec rake lexbor            # the reference Lexbor (cmake)
 bundle exec rake spec
 bundle exec rake api:record        # re-record spec/api_surface.txt with an API change
 bundle exec rake rust:test         # the Rust crates' tests
-bundle exec rake nupur:spec        # nupur alone, through its own test extension
+bundle exec rake nupur:check       # the copy of Nupur is the tagged release's, unedited
 bundle exec rake lint              # cargo clippy -D warnings everywhere + fmt
 bundle exec rake unsafe:boundaries # each file's unsafe count, the forbid files, static mut
 bundle exec rake unsafe:fix        # rewrite the recorded unsafe counts and forbid list
@@ -65,29 +65,37 @@ gems are published per platform, so most users never compile.
 
 - `rake rust:test` runs the tests of the engine (bare and as shipped), falloc,
   Nupur and the Lexbor reference, and the fuzz-crate check.
-- `rake nupur:spec` tests Nupur alone, through its test extension
-  (`nupur/test/ext`, a cdylib over the layer and nothing of Makiri's) and the
-  specs beside it: trampolines, panics, exits, slots under GC, checked String
-  reads, arguments.
+- Nupur's own tests are the Nupur repository's: its Rust tests, and
+  `rake nupur:spec`, which runs its test extension (a cdylib over the layer
+  and nothing of Makiri's) and the specs beside it - trampolines, panics,
+  exits, slots under GC, checked String reads, arguments. Makiri holds its
+  copy to the tagged release (`rake nupur:check`, which `rake dylint` runs
+  first; `rake nupur:upstream` against a checkout) and runs the layer's
+  Rust tests in `rake rust:test`.
 
 ## Lints and dependency checks
 
 `rake lint` runs `cargo clippy -D warnings` over every crate and configuration
-(the workspace, the engine bare and as shipped, the reference, Nupur's test
-extension, the fuzz crate), plus fmt and Nupur's rustdoc with `-D warnings`.
+(the workspace, the engine bare and as shipped, the reference, the fuzz
+crate), plus fmt.
 
 ### `rake dylint`
 
 `rake dylint` runs the crate's own lints on the compiled code, by resolved
-path: on the extension, the engine, Nupur and `nupur_sys`, one run each. They
-are two dylint libraries in the `lints/` workspace, loaded together on every
-run: `nupur_lints`, the layer's guarantees, which name only Nupur's paths and
-rb-sys's and learn what they need of Makiri from `ext/makiri/rust/dylint.toml`
-(the extension's crate name, the engine as a Ruby-free crate, and the
-engine's own no-unwind guard); and `makiri_lints`, Makiri's own policy. Each crate's root is touched just before its run:
-a run checks the crates it depends on without the lints, and cargo would
-count that as fresh, so the later runs would lint nothing. A sanctioned site is an allow with its
-reason. The lints:
+path: on the extension and the engine, one run each. They are two dylint
+libraries, loaded together on every run: `nupur_lints`, the layer's
+guarantees, which name only Nupur's paths and rb-sys's and learn what they need
+of Makiri from `ext/makiri/rust/dylint.toml` (the extension's crate name, the
+engine as a Ruby-free crate, and the engine's own no-unwind guard); and
+`makiri_lints` (`lints/`), Makiri's own policy. `nupur_lints` is not in this
+tree: cargo-dylint fetches it from the Nupur repository at the commit named in
+`[workspace.metadata.dylint]` (`ext/makiri/rust/Cargo.toml`), and the task
+refuses a commit other than the one `rakelib/nupur.rake` pins. Both libraries
+build on the nightly `lints/rust-toolchain.toml` pins, so Nupur's lints must
+be on the same one. Each crate's root is touched just before its run: a run
+checks the crates it depends on without the lints, and cargo would count that
+as fresh, so the later run would lint nothing. A sanctioned site is an allow
+with its reason. The lints:
 
 - `ruby_value_on_heap`: a Ruby value in a heap container, a static or a
   wrapped object's data.
@@ -97,7 +105,7 @@ reason. The lints:
 - `raising_call_outside_protect`: any rb-sys fn in neither `NON_RAISING` nor
   `REVIEWED`, outside `raw::call`. The tables are held to the C API raise
   survey, vendored, and to Ruby's headers as rb-sys's bindings carry them
-  (`script/check_non_raising.rb`).
+  (checked in the Nupur repository, by its `script/check_non_raising.rb`).
 - `unraising_call_in_raw`, `runs_callers_ruby`; and Makiri's
   `raw_node_crossing`, `ruby_surface_in_bridge`.
 - `discarded_ruby_error`: an `Err` of `bridge::rb::Error`, or of
@@ -122,22 +130,17 @@ reason. The lints:
 - `forgotten_handle`: a `Typed` / `Kept` given to `mem::forget` or
   `ManuallyDrop`. A handle is the only way to a payload.
 
-The task then runs their self-test (`src/lint_probe.rs`,
-`nupur/src/lint_probe.rs`, `nupur/sys/src/lint_probe.rs`): each `//~` line must be reported by exactly the
-lints it names. It needs the nightly that `rust-toolchain.toml` pins, plus
-cargo-dylint and dylint-link.
+The task then runs the self-test of the extension's probe
+(`src/lint_probe.rs`): each `//~` line must be reported by exactly the lints
+it names. The layer's own probes, and the check that every function
+`nupur_lints` knows by name is reported, are the Nupur repository's. The task
+needs the nightly that `rust-toolchain.toml` pins, plus cargo-dylint and
+dylint-link.
 
-An extension written on Nupur outside Makiri runs the layer's lints over
-itself from its own workspace, loading `nupur_lints` alone:
-
-```bash
-cargo dylint --path ../makiri/ext/makiri/rust/lints --pattern nupur_lints --no-deps
-```
-
-The extension is the crate linted, unless a `[nupur_lints]` table in its
-workspace's `dylint.toml` names it (`lints/nupur_lints/README.md`). Makiri's
-own lints (`makiri_lints`) are not loaded there: the allocation policy and
-the module layout are Makiri's.
+An extension written on Nupur outside Makiri loads `nupur_lints` the same
+way, through its own `[workspace.metadata.dylint]`; the Nupur repository's
+`tools/dylint/README.md` describes it. Makiri's own lints (`makiri_lints`) are
+not loaded there: the allocation policy and the module layout are Makiri's.
 
 ### `rake deny`
 
@@ -150,7 +153,7 @@ advisory that does not apply is ignored in `deny.toml` with its reason.
 
 `rake symbols` is THE export gate. `rake no_unwind` is a release build
 proving that no `extern "C"` fn or GC-run `Drop` can unwind
-(`nupur/src/no_unwind.rs` for Nupur's sites, `engine/src/no_unwind.rs` for
+(`vendor/nupur/src/no_unwind.rs` for Nupur's sites, `engine/src/no_unwind.rs` for
 the engine's). `ruby_boundary.md` explains both.
 
 ## `rake diff` and the C baseline
@@ -232,7 +235,7 @@ normal build.
 ### `rake miri`
 
 `rake miri` runs the tests of the Ruby-free unsafe code - the falloc crate,
-with Nupur's `utf8_copy` - under Miri with strict provenance (nightly + miri;
+with Nupur's `utf8_copy`, from the vendored copy - under Miri with strict provenance (nightly + miri;
 CI: `verify.yml`). `utf8_copy` is Nupur's and std-only; falloc's test build
 includes it through `#[path]`.
 
@@ -247,11 +250,10 @@ it, against vstd's own statement of UTF-8 (`vstd::utf8`); the XML character
 classes' inclusions (NameStartChar in NameChar in Char); the XPath
 Number gate `xpath::number::extent`; and the word-at-a-time scans, the
 tokenizer's `seek4` and the line table's `lines_build`, whose bit tricks no
-test can cover word by word; Nupur's C-integer conversions, at both widths
-of a C `long`; and the XML reference expander, whose character
+test can cover word by word; and the XML reference expander, whose character
 references never wrap and whose output is never longer than its input. Each
-is copied and checked against the
-source (`verus:sync`).
+is copied and checked against the source (`verus:sync`). Nupur's C-integer
+conversions are proved in the Nupur repository (`verus/int.rs`), not here.
 
 `VERUS=path/to/verus` names the binary; `rakelib/verus.rake`'s
 `VERUS_VERSION` is the version CI uses. CI runs it in `verify.yml`: heavy

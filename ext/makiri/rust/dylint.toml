@@ -1,6 +1,6 @@
-# What `nupur_lints` (lints/nupur_lints) is told of Makiri, read by every
-# `rake dylint` run in this workspace, Nupur's own included. The lints name
-# nothing of Makiri's; these are Makiri's facts, stated here.
+# What `nupur_lints` (the Nupur repository's, fetched by `rake dylint`) is told
+# of Makiri, read by every run in this workspace. The lints name nothing of
+# Makiri's; these are Makiri's facts, stated here.
 [nupur_lints]
 # The extension: `makiri_rs`'s lib name. Without it the extension would be
 # whichever crate is linted - the engine, on the engine's run.

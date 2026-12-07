@@ -18,11 +18,13 @@ ROOT = File.expand_path("..", __dir__)
 RUST = File.join(ROOT, "ext/makiri/rust/src")
 # The other crates, each read as if it were a directory under `src/`: their
 # files are keyed `<crate dir>/<path under its src/>` below - the binding
-# layer's `nupur/...` (and its rb-sys crate's `nupur/sys/...`), the engine's
-# `engine/...`, the fallible allocation's `falloc/...` and the Lexbor
-# reference's `reference/...`.
-CRATES = %w[nupur nupur/sys engine falloc reference].to_h do |dir|
-  [dir, File.join(ROOT, "ext/makiri/rust/#{dir}/src")]
+# layer's `nupur/...` (and its rb-sys crate's `nupur/sys/...`; a copy of a
+# tagged Nupur release, under `vendor/`), the engine's `engine/...`, the
+# fallible allocation's `falloc/...` and the Lexbor reference's `reference/...`.
+CRATE_DIRS = { "nupur" => "vendor/nupur", "nupur/sys" => "vendor/nupur/sys", "engine" => "engine",
+               "falloc" => "falloc", "reference" => "reference" }.freeze
+CRATES = CRATE_DIRS.to_h do |key, dir|
+  [key, File.join(ROOT, "ext/makiri/rust/#{dir}/src")]
 end.freeze
 # Every source file the gates read. `lint_probe.rs` is left out: it is
 # compiled only under `--cfg makiri_lint_probe`, by `rake dylint`, and holds

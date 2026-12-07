@@ -34,8 +34,17 @@ workspace = true
 # nightly) are workspaces of their own, run from their directories - so this
 # workspace's Cargo.lock, the one a source install builds from, holds nothing
 # of Lexbor's, and no build script here reads a Lexbor header.
-members = [".", "nupur", "nupur/sys", "engine", "falloc"]
+members = [".", "vendor/nupur", "vendor/nupur/sys", "engine", "falloc"]
 exclude = ["fuzz", "lints", "reference"]
+
+[workspace.metadata.dylint]
+# The binding layer's lints come from the Nupur repository at the commit the
+# copy in `vendor/nupur` was taken at (`rakelib/nupur.rake`; `rake dylint`
+# holds the two together); Makiri's own are `lints/`.
+libraries = [
+  { git = "https://github.com/takahashim/nupur", rev = "6c9fd22f907b3c83953b881a891a9a4ccb119020", pattern = "lints/nupur_lints" },
+  { path = "lints/makiri_lints" },
+]
 
 [workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)', 'cfg(makiri_lint_probe)', 'cfg(makiri_no_unwind)', 'cfg(nupur_lint_probe)', 'cfg(nupur_sys_lint_probe)', 'cfg(nupur_no_unwind)', 'cfg(dylint_lib, values(any()))'] }
@@ -72,10 +81,11 @@ alloc-inject = ["makiri_engine/alloc-inject", "falloc/alloc-inject", "nupur/allo
 # Ruby, no Lexbor (`engine/`).
 makiri_engine = { path = "engine", version = "0.0.1" }
 falloc = { path = "falloc", version = "0.0.1" }
-# `nupur` is the binding layer (`nupur/`): every `unsafe` that talks to Ruby,
+# `nupur` is the binding layer (`vendor/nupur/`, a copy of a tagged Nupur
+# release: rakelib/nupur.rake): every `unsafe` that talks to Ruby,
 # behind safe types - the one layer between the glue and Ruby. rb-sys comes with it,
-# through `nupur_sys` (`nupur/sys/`) alone; neither this crate nor `nupur` names it.
-nupur = { path = "nupur", version = "0.0.1" }
+# through `nupur_sys` (`vendor/nupur/sys/`) alone; neither this crate nor `nupur` names it.
+nupur = { path = "vendor/nupur", version = "0.18.0" }
 
 # `unwind`, so a panic reaches Ruby as an exception instead of killing the host
 # process. Every method's trampoline (`bridge::rb::method::finish`) catches a
@@ -91,7 +101,7 @@ nupur = { path = "nupur", version = "0.0.1" }
 # its own panic and the caller re-raises it past the C frames - `caught::
 # PanicLatch`, installed in the two the shipped build has (`bridge::gvl`'s
 # trampoline and `nupur::raw::hash_foreach`'s callback). The GC callbacks in
-# `nupur/src/typed/callbacks.rs` have no latch on purpose; see
+# `vendor/nupur/src/typed/callbacks.rs` have no latch on purpose; see
 # docs/internals/ruby_boundary.md.
 #
 # Anything that must be released across a panic is therefore a `Drop`, not a

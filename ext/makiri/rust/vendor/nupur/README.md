@@ -1,6 +1,7 @@
 # Nupur
 
-Nupur is the Ruby binding layer under Makiri's extension. It gives the
+Nupur is a Ruby binding layer for extensions written in Rust. It was
+written for, and is used by, [Makiri](https://github.com/takahashim/makiri). It gives the
 extension a safe API over Ruby's C: Ruby values and their class-checked
 handles, exceptions, method trampolines, TypedData, the GVL, and a wrapper
 for every C call that can raise. Every `unsafe` that talks to Ruby is in
@@ -109,7 +110,7 @@ A method is a Rust function that takes the GVL's token (`&Ruby`) and returns
 its value, or a `Result` of it; the `method!` / `function!` macros wrap it in
 a trampoline. `Init_` hands two functions to `run_init`: a check of the
 running Ruby, whose refusal is a `LoadError`, and the definitions. This is a
-trimmed copy of the test extension in `test/ext/src/lib.rs`:
+trimmed copy of the test extension in the repository's `test/ext/src/lib.rs`:
 
 ```rust
 use nupur::rb::{prelude::*, Error, ExceptionClass, RbConst, Ruby, Value};
@@ -162,7 +163,7 @@ Three things an extension's own build needs to know:
   extension's `Cargo.toml`, or every such allow warns:
   `[lints.rust] unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))'] }`.
   The lints run over the extension from its workspace with
-  `cargo dylint --path <makiri>/ext/makiri/rust/lints --pattern nupur_lints --no-deps`;
+  `cargo dylint --path <nupur>/lints --pattern nupur_lints --no-deps`;
   a `[nupur_lints]` table in the workspace's `dylint.toml` names the
   extension's crate when others are linted too, its Ruby-free crates and
   its own no-unwind guards (`lints/nupur_lints/README.md`).
@@ -201,7 +202,8 @@ Magnus is easier to write against: it converts arguments and return values
 for you, its handles are `Copy`, it has far more of Ruby's API, and it is a
 published crate. Nupur gives these up on purpose: an error-prone way of
 writing something is either impossible or the longest way to write it.
-Nupur is not published, and is used only inside Makiri's workspace.
+Nupur is not published to crates.io. An extension takes a copy of a tagged
+release into its own tree and builds it as a path crate.
 
 ## Layout
 
@@ -246,8 +248,8 @@ cargo test -p nupur -p nupur_sys
 bundle exec rake nupur:spec
 ```
 
-`rake nupur:spec` builds the test extension (`test/ext`, a few methods over
-the layer and nothing of Makiri's) and runs the specs beside it
+`rake nupur:spec` builds the test extension (the repository's `test/ext`, a few methods over
+the layer and nothing else) and runs the specs beside it
 (`test/spec`): a panic in a method, below the GVL release and in a Hash
 walk; a block's exits; a slot under GC and compaction; checked String reads.
 CI runs it on Linux and macOS.

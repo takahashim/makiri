@@ -1,4 +1,5 @@
-//! What the crate's own lints (`lints/nupur_lints` and `lints/makiri_lints`)
+//! What the crate's own lints (`nupur_lints`, from the Nupur repository, and
+//! `lints/makiri_lints`)
 //! must report, and what they must leave alone. Compiled only under
 //! `--cfg makiri_lint_probe`, by `rake dylint`, which fails unless the lints
 //! report exactly the lines that end in `//~`, each by the lints named after
@@ -64,13 +65,14 @@ thread_local! {
     static COUNT: Cell<u32> = const { Cell::new(0) };
 }
 
-/* ---- the boundary lints (`lints/nupur_lints/src/boundaries.rs`, and
+/* ---- the boundary lints (Nupur's `lints/nupur_lints/src/boundaries.rs`, and
  * Makiri's own in `lints/makiri_lints/src/layout.rs`) ---- */
 
 /* A GVL-released body below calls the engine (`crate::utf8_decode`), a
  * crate `dylint.toml` declares Ruby-free; `guarded` runs under the engine's
  * own guard, which `dylint.toml`'s `no_unwind_guards` names. The Ruby-free
- * module case is the layer's probe's (`nupur/src/lint_probe.rs`). */
+ * module case is the layer's probe's (the Nupur repository's
+ * `nupur/src/lint_probe.rs`). */
 
 extern "C" fn unguarded() {} //~ unguarded_no_unwind_site
 

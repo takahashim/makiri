@@ -145,6 +145,6 @@ cargo test -p nupur -p nupur_sys
 bundle exec rake nupur:spec
 ```
 
-`rake nupur:spec` はテスト用拡張ライブラリ（`test/ext`。Makiri のコードを含まず Nupur の上にいくつかのメソッドを持つのみ）をビルドし、その横にあるスペック（`test/spec`）を実行します。テスト内容には、メソッド内・GVL 解放下・Hash トラバース中のパニック、ブロックのエグジット、GC とコンパクション下でのスロット動作、検証付き String 読み取りなどが含まれます。CI（Linux / macOS）で実行されています。
+`rake nupur:spec` はテスト用拡張ライブラリ（リポジトリの `test/ext`。Makiri のコードを含まず Nupur の上にいくつかのメソッドを持つのみ）をビルドし、その横にあるスペック（`test/spec`）を実行します。テスト内容には、メソッド内・GVL 解放下・Hash トラバース中のパニック、ブロックのエグジット、GC とコンパクション下でのスロット動作、検証付き String 読み取りなどが含まれます。CI（Linux / macOS）で実行されています。
 
 `nupur_sys` の compile-fail doctest は、トークンや値が外部で作成できないことを実証します。各テストが指定するエラー内容を検証できるのは nightly の rustdoc のみであるため、`rake rust:compile_fail` で実行されます。

@@ -32,11 +32,24 @@ When a rule here changes, change its reasoning there in the same commit.
   (`docs/parser_differences.ja.md`, `compat`), never an edit to Lexbor.
 - **No libxml2 / libxslt** anywhere - not linked, vendored, or derived. The
   XPath engine is original. See `NOTICE`.
+- **Nupur is a copy, never edited here.** `ext/makiri/rust/vendor/nupur` is
+  a copy of a tagged release of the Nupur repository (`~/git/nupur`,
+  github.com/takahashim/nupur), pinned in `rakelib/nupur.rake` with its
+  sha256 record `vendor/nupur.sha256`. A change to the binding layer is made
+  there, tagged, and brought in with `rake nupur:vendor` (`NUPUR=<checkout>`)
+  plus the new `rev` in `ext/makiri/rust/Cargo.toml`'s dylint metadata;
+  `rake nupur:check` (which `rake dylint` runs) refuses an edited copy. The
+  copy's own tests, specs, proofs and lint self-test run in that repository;
+  here its `unsafe` counts (`unsafe:boundaries`), unwind-freedom
+  (`no_unwind`) and allocation failures (`oom`) are still held. Makiri's
+  copy of `rakelib/nupur.rake` differs from the template in one place (where
+  the copy sits, as the workspace needs it below its root).
 - **One language: Rust, and no C ships.** The cargo workspace at
   `ext/makiri/rust` is the extension (`makiri_rs`, the Ruby surface), the
   engine (`engine/`, `makiri_engine`: no Ruby, no Lexbor), `falloc/` and
-  `nupur/` (the Ruby binding layer, depending on neither; it reaches rb-sys
-  only through `nupur/sys/`, `nupur_sys`). The Lexbor
+  `vendor/nupur/` (the Ruby binding layer, depending on neither; it reaches
+  rb-sys only through `vendor/nupur/sys/`, `nupur_sys`; see "Nupur is a
+  copy" below). The Lexbor
   reference (`reference/`, `makiri_lexbor`) is a workspace of its own, built
   only for the tests. No symbol of ours carries a C-style prefix; the one
   prefix left is `falloc_` on `falloc`'s methods, because a trait method named
@@ -63,7 +76,7 @@ When a rule here changes, change its reasoning there in the same commit.
     after the work;
   - a callback C calls must not panic into C: it latches the panic
     (`caught::PanicLatch`), returns "stop", and the caller re-raises;
-  - the GC callbacks (`nupur/src/typed/callbacks.rs`) abort on purpose -
+  - the GC callbacks (`vendor/nupur/src/typed/callbacks.rs`) abort on purpose -
     keep their bodies trivial; the `rb_protect` thunk
     (`nupur_sys::protect::call`, under `raw::call`) holds one C call over
     `Copy` values - keep it so.
@@ -83,12 +96,12 @@ When a rule here changes, change its reasoning there in the same commit.
   by copy (`read`), never borrowed across an allocation. Memory reported to
   the GC goes through a `typed::External`, and `nupur`'s free callback gives
   it back.
-- **Every C call that can raise is a wrapper in `nupur/src/raw/`, run under
+- **Every C call that can raise is a wrapper in `vendor/nupur/src/raw/`, run under
   `rb_protect` through `raw::call`, returning `Result`.** The C call is
   `nupur_sys::raising`'s, which takes the `&Protected` only `call` lends.
   A raise must never
   `longjmp` over a Rust frame. Which calls raise is classified in
-  `lints/nupur_lints/src/raising.rs` (`NON_RAISING`, `REVIEWED`), held to
+  Nupur's `lints/nupur_lints/src/raising.rs` (`NON_RAISING`, `REVIEWED`), held to
   the vendored C API raise survey and Ruby's headers; an unclassified
   function is refused. A call that can raise but not under a precondition
   is never a crate-wide entry: it is a `nupur_sys::non_raising` wrapper named for
@@ -113,8 +126,8 @@ When a rule here changes, change its reasoning there in the same commit.
   `crate::int`). No integer `as` cast and
   no `c_long` / `c_ulong` in Nupur, `bridge`, `glue` or `init`
   (`c_integer_outside_int`): a `long` is 32 bits on Windows. Verus proves
-  `int`'s conversions at both widths (`verus/int.rs`); a change goes
-  through `rake verus:sync`.
+  `int`'s conversions at both widths; that proof is the Nupur repository's
+  (`verus/int.rs`).
 - `clippy::unwrap_used` / `expect_used` / `panic` are on; a site that wants
   one carries an `#[allow]` with its reason.
 - **No argument is converted.** A string argument is a `String`, a name a
@@ -181,9 +194,9 @@ bundle exec rake lexbor            # the reference Lexbor (cmake); lint, rust:te
                                    # conformance:parser and the diff fuzzers need it
 bundle exec rake spec
 bundle exec rake rust:test         # engine (bare and as shipped), falloc, nupur, reference
-bundle exec rake nupur:spec        # nupur alone, through its own test extension
+bundle exec rake nupur:check       # the copy of Nupur is the tagged release's, unedited
 bundle exec rake lint              # clippy -D warnings over every crate and config + fmt
-bundle exec rake dylint            # the crate's own lints (lints/: nupur_lints, makiri_lints) + self-test
+bundle exec rake dylint            # the crate's own lints (nupur_lints from Nupur's repo, makiri_lints in lints/) + self-test
 bundle exec rake unsafe:boundaries # each file's unsafe count and the forbid files
 bundle exec rake symbols           # the export gate
 bundle exec rake no_unwind         # the unwind-freedom proof
@@ -196,7 +209,7 @@ bundle exec rake fuzz:libfuzzer    # cargo-fuzz harnesses (TARGETS=, FUZZ_TIME=)
 bundle exec rake invariants        # randomized property checks (spec/invariants/)
 bundle exec rake leaks             # macOS leak gate (Linux: spec:valgrind, nightly)
 bundle exec rake deny              # cargo-deny over the extension's dependencies
-bundle exec rake miri              # falloc + nupur's utf8_copy under Miri
+bundle exec rake miri              # falloc + the copy's utf8_copy under Miri
 bundle exec rake verus             # Verus proofs (verus/), `verus:sync` checks the copies
 bundle exec rake rust:exhaustive   # tests that run every input (decode1 vs from_utf8), release
 bundle exec rake bench             # perf vs Nokogiri (runs outside bundle)
@@ -207,12 +220,15 @@ bundle exec ruby -Ilib -r makiri -e 'p Makiri::VERSION'   # smoke load
 Requires CRuby >= 3.3 and a Rust toolchain; `cmake` only for the reference
 Lexbor. `rake sanitize`, `miri` and `fuzz:libfuzzer` need a nightly
 toolchain; `rake dylint` needs the one `lints/rust-toolchain.toml`
-pins, with cargo-dylint and dylint-link. `rb_sys` is a RUNTIME gemspec
+pins (Nupur's lints must be on the same), with cargo-dylint and dylint-link. `rb_sys` is a RUNTIME gemspec
 dependency, since a source install runs `extconf.rb`.
 
 **`rake dylint` lints are the rules above, checked.** Two libraries, loaded
 together: `nupur_lints`, the layer's guarantees, which names nothing of
-Makiri's (what it knows of Makiri is `ext/makiri/rust/dylint.toml`), and
+Makiri's (what it knows of Makiri is `ext/makiri/rust/dylint.toml`) and which
+cargo-dylint fetches from the Nupur repository at the commit `rakelib/nupur.rake`
+pins (`[workspace.metadata.dylint]` in `ext/makiri/rust/Cargo.toml`; `rake dylint`
+holds the two to one commit), and
 `makiri_lints`, Makiri's policy (`infallible_allocation`,
 `raw_node_crossing`, `ruby_surface_in_bridge`); an `allow` names the library
 its lint is in (`cfg_attr(dylint_lib = "makiri_lints", ...)`). A sanctioned

@@ -1,10 +1,10 @@
-# The two dylint libraries `rake dylint` loads together: `nupur_lints`, the
-# binding layer's guarantees, which name nothing of Makiri's; and
-# `makiri_lints`, Makiri's own policy over its crates. Not a member of the
-# extension's workspace: their own nightly (`rust-toolchain.toml`), run from
-# their own directory.
+# `makiri_lints`, Makiri's own policy over its crates, which `rake dylint`
+# loads beside `nupur_lints` (the Nupur repository's, fetched by git: see
+# `[workspace.metadata.dylint]` in ../Cargo.toml). Not a member of the
+# extension's workspace: its own nightly (`rust-toolchain.toml`, which must be
+# the one Nupur's lints are built on), run from its own directory.
 [workspace]
-members = ["nupur_lints", "makiri_lints"]
+members = ["makiri_lints"]
 resolver = "3"
 
 [workspace.dependencies]
