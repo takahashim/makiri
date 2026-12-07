@@ -5,8 +5,7 @@
 # buffer, the work budgets' one rule, the strict UTF-8 decoder with the XML
 # Char scan, the XML character classes, the XPath Number gate, the
 # word-at-a-time scans (the tokenizer's seek4, the line table), and the XML
-# reference expander. (Nupur's C-integer conversions are proved in the Nupur
-# repository, verus/int.rs.) The copies are checked
+# reference expander. The copies are checked
 # against the source first - every line only Verus needs ends in `// [verus]`,
 # and the rest of the body must be the source's, token for token - so a
 # change to `grow_capacity` fails here until the proof is redone. VERUS names
@@ -57,31 +56,23 @@ VERUS_COPIES = [
 VERUS_PROOFS = %w[ptr_table.rs ceiling_buf.rs limits.rs utf8.rs xpath_number.rs xml_chars.rs swar.rs
                      source_lines.rs xml_expand.rs].freeze
 
-# The bodies of every `fn name` in `src` - `Type::name` for the ones in
-# `impl ... Type` - as tokens: lines marked `// [verus]` and comments (line
-# and block) dropped, from the brace that opens a body to the one closing it,
-# and a trailing comma before a closing bracket dropped too - `cargo fmt`
-# adds one when it breaks a call across lines, and it changes nothing. A
-# proof may hold several copies of one function (`int.rs` holds one per width
-# of a C `long`); each must be the source's.
-#
-# A `#[verifier::truncate]` and the parentheses it needs around its cast are
-# dropped as well: the attribute tells Verus that the cast wraps, which is
-# what `as` does in Rust, and changes nothing that runs.
-def verus_bodies(src, name, all: false)
+# The body of `fn name` in `src` - `Type::name` for one in `impl ... Type` - as
+# tokens: lines marked `// [verus]` and comments (line and block) dropped, from
+# the brace that opens the body to the one closing it, and a trailing comma
+# before a closing bracket dropped too - `cargo fmt` adds one when it breaks a
+# call across lines, and it changes nothing.
+def verus_body(src, name)
   text = src.lines.reject { |l| l.rstrip.end_with?("// [verus]") }
             .map { |l| l.sub(%r{//.*$}, "") }.join.gsub(%r{/\*.*?\*/}m, " ")
   type, name = name.include?("::") ? name.split("::", 2) : [nil, name]
   fn = /\bfn\s+#{Regexp.escape(name)}\b/
-  ats = if type
-          from = text.index(/^\s*impl\b[^{]*\b#{Regexp.escape(type)}\b\s*[<{]/) or return []
-          [text.index(fn, from)].compact
-        elsif all
-          text.enum_for(:scan, fn).map { Regexp.last_match.begin(0) }
-        else
-          [text.index(fn)].compact
-        end
-  ats.filter_map { |at| verus_body_at(text, at) }
+  at = if type
+         from = text.index(/^\s*impl\b[^{]*\b#{Regexp.escape(type)}\b\s*[<{]/) or return nil
+         text.index(fn, from)
+       else
+         text.index(fn)
+       end
+  at && verus_body_at(text, at)
 end
 
 def verus_body_at(text, at)
@@ -94,50 +85,17 @@ def verus_body_at(text, at)
   end
   return nil unless close
 
-  toks = verus_drop_truncate(text[open..close].scan(/\w+|[^\s\w]/))
+  toks = text[open..close].scan(/\w+|[^\s\w]/)
   toks.each_index.reject { |i| toks[i] == "," && ")]}".include?(toks[i + 1].to_s) }.map { |i| toks[i] }
-end
-
-VERUS_TRUNCATE = %w[# \[ verifier : : truncate \] (].freeze
-
-def verus_drop_truncate(toks)
-  out = []
-  closes = [] # depths at which a dropped `(` closes
-  depth = 0
-  i = 0
-  while i < toks.length
-    if toks[i, VERUS_TRUNCATE.length] == VERUS_TRUNCATE
-      depth += 1
-      closes << depth
-      i += VERUS_TRUNCATE.length
-      next
-    end
-    t = toks[i]
-    if t == "("
-      depth += 1
-    elsif t == ")"
-      if closes.last == depth
-        closes.pop
-        depth -= 1
-        i += 1
-        next
-      end
-      depth -= 1
-    end
-    out << t
-    i += 1
-  end
-  out
 end
 
 namespace :verus do
   desc "Check that the Verus copies match the source they were copied from"
   task :sync do
     VERUS_COPIES.each do |source, copy, name|
-      want = verus_bodies(File.read(source), name).first or abort "verus: no fn #{name} in #{source}"
-      got = verus_bodies(File.read(copy), name, all: true)
-      abort "verus: no fn #{name} in #{copy}" if got.empty?
-      next if got.all?(want)
+      want = verus_body(File.read(source), name) or abort "verus: no fn #{name} in #{source}"
+      got = verus_body(File.read(copy), name) or abort "verus: no fn #{name} in #{copy}"
+      next if got == want
 
       abort "verus: #{copy}'s #{name} is not #{source}'s - redo the copy and its proof"
     end

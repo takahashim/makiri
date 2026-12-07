@@ -29,13 +29,6 @@ each copied body matches the source token for token. A change to a covered
 function therefore fails `rake verus` until the copy, and the proof, are
 redone. The copies are listed in `rakelib/verus.rake` (`VERUS_COPIES`).
 
-A proof may hold a function more than once (every copy must match), and a
-`#[verifier::truncate]` with the parentheses around its cast is dropped
-before the comparison: the attribute tells Verus that the cast wraps, which
-is what `as` does, so it changes nothing that runs. Both rules came from
-Nupur's `int.rs`, whose proof lives in the Nupur repository; the task here
-keeps them.
-
 ## Vacuity checks
 
 A proof whose assumptions are too strong proves anything, and still reports
