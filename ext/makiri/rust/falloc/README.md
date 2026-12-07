@@ -75,7 +75,7 @@ the engine above it can `forbid(unsafe_code)` at its root. The crate denies
 ```bash
 cargo test -p falloc
 cargo test -p falloc --features alloc-inject --test alloc_inject_map_insert
-bundle exec rake miri    # these tests under Miri, with nupur's utf8_copy
+bundle exec rake miri    # these tests under Miri
 ```
 
 `tests/alloc_inject_map_insert.rs` is an integration test of its own because

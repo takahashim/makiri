@@ -644,13 +644,3 @@ mod tests {
         assert_eq!(b.len(), 3);
     }
 }
-
-/// `nupur::utf8_copy`, the checked copy behind the extension's views of a Ruby
-/// String, included here in the test build: it depends on std alone and holds
-/// an `unsafe`, and Miri runs its tests in this crate (`rake miri`), which
-/// nupur, built over rb-sys, cannot be. This is the crate where an `unsafe`
-/// may be allowed.
-#[cfg(test)]
-#[path = "../../vendor/nupur/src/utf8_copy.rs"]
-#[allow(dead_code, reason = "included for its tests; the API is nupur's")]
-mod utf8_copy;

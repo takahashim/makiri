@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
 # Miri over the Ruby-free code that holds `unsafe` - the `falloc` crate
-# (`try_box`) and `nupur::utf8_copy` (the vendored copy), which its test build includes: their
-# tests on Miri's interpreter, which reports undefined behaviour a run on
+# (`try_box`): its tests on Miri's interpreter, which reports undefined behaviour a run on
 # hardware passes over (CI: verify.yml). The engine forbids `unsafe`, so Miri
 # would only be running std there. Needs the nightly toolchain with the
 # `miri` component. MIRI_FILTERS narrows the tests.

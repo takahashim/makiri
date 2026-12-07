@@ -13,20 +13,15 @@ namespace :rust do
   # (the counter is process-global); the binding layer; and then the Lexbor
   # reference, which holds the ports to Lexbor and needs the vendored Lexbor
   # `rake lexbor` builds. The extension itself has no Ruby-free test to run.
-  desc "Run the Rust tests (the engine bare and as shipped, falloc, nupur, then against Lexbor)"
+  desc "Run the Rust tests (the engine bare and as shipped, falloc, then against Lexbor)"
   task test: :lexbor do
     Dir.chdir("ext/makiri/rust") do
       sh "cargo test -p makiri_engine --no-default-features"
       sh "cargo test -p makiri_engine"
       sh "cargo test -p falloc"
       sh "cargo test -p falloc --features alloc-inject --test alloc_inject_map_insert"
-      # The binding layer (its Ruby-free tests: the message buffer, and
-      # `caught`'s panic latch and payload reading).
-      sh "cargo test -p nupur"
-      # The crate under it: the integer conversions at both widths of a
-      # `long`, and the compile-fail doctests that keep its tokens (`Value`,
-      # `Ruby`, `Protected`) where they are made.
-      sh "cargo test -p nupur_sys"
+      # The binding layer's own tests (Ruby-free ones, the integer conversions,
+      # the compile-fail doctests) are the Nupur repository's.
       sh "cargo test --manifest-path reference/Cargo.toml"
       # The fuzz crate is a separate one, so `cargo test` above never sees it;
       # without this check an engine API change can silently break the nightly
@@ -54,7 +49,7 @@ namespace :rust do
   desc "Check the compile-fail doctests' error codes (nightly)"
   task :compile_fail do
     Dir.chdir("ext/makiri/rust") do
-      sh "cargo +nightly test --doc -p makiri_engine -p falloc -p nupur_sys"
+      sh "cargo +nightly test --doc -p makiri_engine -p falloc"
     end
   end
 end
