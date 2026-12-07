@@ -18,7 +18,7 @@
 //! - No borrow of a wrapped object's payload (`Typed::data()`), unless what
 //!   it borrows is only ever changed through a `Cell`; and no
 //!   `RefCell` guard - a call back into the extension would panic on it.
-//! - No guard of the extension's own (Makiri's document guard is one).
+//! - No guard of the extension's own (a lock on a document it owns, say).
 //! - No slice of a Ruby collection: read an Array by index, its length
 //!   again at each step. A Hash may be walked in place (`hash::hash_foreach`
 //!   is `rb_hash_foreach`, the walk `Hash#each` is), and Ruby guards it as

@@ -1,6 +1,6 @@
 [package]
 name = "nupur_sys"
-version = "0.18.0"
+version = "0.19.0"
 edition = "2021"
 rust-version = "1.95"
 publish = false
@@ -13,7 +13,7 @@ path = "src/lib.rs"
 workspace = true
 
 [features]
-# The raise half of `rake oom`'s hooks (`protect::injected_raise`), which
+# The raise half of the OOM-injection hooks (`protect::injected_raise`), which
 # Nupur's own `alloc-inject` turns on.
 alloc-inject = []
 

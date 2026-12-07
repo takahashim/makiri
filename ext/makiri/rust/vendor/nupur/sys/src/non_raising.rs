@@ -175,6 +175,15 @@ pub unsafe fn rbasic_klass(v: Value) -> Value {
     unsafe { Value::from_raw((*(v.as_raw() as *const rb_sys::RBasic)).klass) }
 }
 
+/// Whether `v` is a hidden object: a heap object whose header holds no
+/// class (`rb_obj_hide`'s), which Ruby code given would crash on. An
+/// immediate is not.
+#[inline(always)]
+pub fn hidden_p(v: Value) -> bool {
+    // SAFETY: a live value; a non-immediate has a header to read.
+    !special_const_p(v) && unsafe { rbasic_klass(v) }.as_raw() == 0
+}
+
 /// Marks a String's bytes known valid in its encoding - all ASCII
 /// (`7BIT`) when `ascii`, else `VALID` - so Ruby never scans them for it:
 /// `RB_ENC_CODERANGE_SET`, an inline function of Ruby's headers, which

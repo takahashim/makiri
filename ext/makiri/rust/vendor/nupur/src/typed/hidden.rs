@@ -44,7 +44,7 @@ impl<T: Payload + 'static, const N: usize> TypedType<T, N> {
         fill: impl FnOnce(&T) -> Result<(), Error>,
     ) -> Result<Typed<T, N>, Error> {
         let klass = birth.klass;
-        let made = self.wrap(ruby, birth)?;
+        let made = Typed::new(self.wrap_value(ruby, birth)?);
         let written = ivars
             .iter()
             .try_for_each(|&(id, v)| crate::raw::ivar_set(made.value(), id, v));

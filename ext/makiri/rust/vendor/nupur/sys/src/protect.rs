@@ -27,8 +27,8 @@ use rb_sys::VALUE;
 ///
 /// Not made outside this crate, so a wrapper of [`crate::raising`] cannot be
 /// called outside the protection (each names the error it must fail with,
-/// which `rake rust:compile_fail` checks on nightly; stable's rustdoc does
-/// not):
+/// which `cargo +nightly test --doc -p nupur_sys` checks; stable's rustdoc
+/// does not):
 ///
 /// ```compile_fail,E0451
 /// let made = nupur_sys::protect::Protected { _not_send: core::marker::PhantomData };

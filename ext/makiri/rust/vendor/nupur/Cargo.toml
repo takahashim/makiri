@@ -1,6 +1,6 @@
 [package]
 name = "nupur"
-version = "0.18.0"
+version = "0.19.0"
 edition = "2021"
 rust-version = "1.95"
 publish = false
@@ -13,7 +13,7 @@ path = "src/lib.rs"
 workspace = true
 
 [features]
-# The hooks of `rake oom`: the extension installs both (`inject::install`) -
+# The OOM-injection hooks: the extension installs both (`inject::install`) -
 # one makes the armed allocating call raise, the other fails a checked
 # copy's heap buffer. Off, the checks are gone. The extension's own `alloc-inject` turns this on.
 alloc-inject = ["nupur_sys/alloc-inject"]
@@ -21,4 +21,4 @@ alloc-inject = ["nupur_sys/alloc-inject"]
 [dependencies]
 # Ruby's C API, through the one crate that depends on rb-sys (`sys/`): Nupur
 # names `nupur_sys::`, never rb-sys.
-nupur_sys = { path = "sys", version = "0.18.0" }
+nupur_sys = { path = "sys", version = "0.19.0" }

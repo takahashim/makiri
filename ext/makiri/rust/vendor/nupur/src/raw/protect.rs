@@ -80,7 +80,7 @@ pub(super) fn call<T: Copy, F: FnOnce(&Protected) -> T + Copy>(f: F) -> Result<T
 }
 
 /// [`call`] for a C call that allocates, and so can raise `NoMemoryError`:
-/// `rake oom`'s raise sweep may make it raise before the C call
+/// an OOM sweep's raise hook may make it raise before the C call
 /// (`injected_raise`), so the path that handles that `Err` is run. A call
 /// that cannot raise for want of memory is [`call`]'s.
 #[inline]

@@ -81,19 +81,16 @@
 //!   may read: a static keeps only a [`rb::Shareable`] value (a class or a
 //!   module), a pending exit is the native thread's own, and a wrapped
 //!   object never leaves its Ractor - its class, having no allocator,
-//!   cannot be copied or moved to another, and its type is not one Ruby may
-//!   make shareable - unless the type is declared shareable
-//!   ([`typed::TypedType::shareable`]): then its payload is `Sync` by the
-//!   constructor's bound, and the object is frozen and made shareable, with
-//!   what its slots reach, as it is made. An extension opts in at `Init_`
+//!   cannot be copied or moved to another, and no type is one Ruby may
+//!   make shareable (`RUBY_TYPED_FROZEN_SHAREABLE` is never set). An
+//!   extension opts in at `Init_`
 //!   ([`rb::method::declare_ractor_safe`]).
 //!
 //! Most of these are types and dependencies. What they cannot state rests on
-//! checks of the code: in Makiri `rake dylint` (`lints/nupur_lints`, which
-//! names only `nupur::` and `nupur_sys::` paths, so another extension runs
-//! them over itself, telling them of itself in its `dylint.toml`), `rake no_unwind`
-//! and `rake unsafe:boundaries`. A copy of this layer elsewhere needs its
-//! own:
+//! checks of the code: the lints in `lints/nupur_lints` (`rake dylint`),
+//! which name only `nupur::` and `nupur_sys::` paths, so an extension runs
+//! them over itself, telling them of itself in its `dylint.toml`, and the
+//! checks named below:
 //!
 //! - which C functions can raise, and so which wrapper module each belongs
 //!   in: a table held to a survey of Ruby's C API
@@ -104,7 +101,8 @@
 //!   `nupur_sys`'s `unsafe fn`s here, holds a proof of the GVL -
 //!   `ffi_without_gvl_proof`;
 //! - every `extern "C"` function and GC-run `Drop` is a [`no_unwind`] site -
-//!   `unguarded_no_unwind_site`, and `rake no_unwind`'s proof of each;
+//!   `unguarded_no_unwind_site`, and `rake no_unwind`'s proof of each (a
+//!   `--cfg nupur_no_unwind` release build of the test extension);
 //! - no Ruby error is dropped, nor a `nupur_sys::protect::Caught` -
 //!   `discarded_ruby_error`;
 //! - no C `long` is cast outside `int` - `c_integer_outside_int`;
@@ -114,7 +112,7 @@
 //! cannot be made outside it; only nightly's rustdoc checks the error each
 //! names (`rake rust:compile_fail`).
 //!
-//! Its behaviour is checked without Makiri too: the repository's `test/ext` is an extension
+//! Its behaviour is checked on its own too: the repository's `test/ext` is an extension
 //! of a few methods over the layer alone, and `test/spec` the specs that load
 //! it (`rake nupur:spec`) - a panic in a method, below the GVL release and in
 //! a Hash walk, a block's exits, a slot under collection and compaction, a
@@ -123,8 +121,8 @@
 //! # What the extension must uphold
 //!
 //! The types do not carry these; a crate using the layer keeps them, by
-//! review or by lints. Each says what checks it in Makiri, which a crate
-//! that copies this layer has to supply in its own way:
+//! review or by lints. Each says what checks it; what is not a lint of
+//! `nupur_lints` the extension supplies in its own way:
 //!
 //! - **A Ruby value stays where the GC's stack scan sees it.** A [`rb::Value`]
 //!   (and every handle over one, [`typed::Typed`] included) is `!Send`, and
@@ -245,7 +243,7 @@ pub mod string;
 // Owned bytes checked to be UTF-8 (`Utf8Copy`), std alone.
 pub mod utf8_copy;
 
-// The OOM sweep's hooks, installed together (`rake oom`).
+// The OOM sweep's hooks, installed together by the extension.
 #[cfg(feature = "alloc-inject")]
 pub mod inject;
 

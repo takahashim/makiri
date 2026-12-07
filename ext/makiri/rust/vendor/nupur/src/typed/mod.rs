@@ -141,34 +141,48 @@ pub struct Birth<T, R, const N: usize> {
 /// the data type, the struct and the slot count are one value, so the pairing
 /// cannot be wrong.
 ///
-/// `const`, so a module keeps it in a `static`, as the C did.
+/// Made by `const fn`s, and kept in a `static`, as the C did - only a
+/// `static`: Ruby knows a type, and the types it derives from, by the
+/// address of its `rb_data_type_t`, which a `const` would give anew at
+/// each use, so an object made through one use would be refused by a check
+/// through another. `TypedType` is never promoted to a `'static` constant,
+/// so every method (which takes `&'static self`) refuses a `const`:
+///
+/// ```compile_fail,E0716
+/// use nupur::typed::{Payload, TypedType};
+/// struct P;
+/// impl Payload for P {}
+/// const T: TypedType<P> = TypedType::base(c"P");
+/// fn is_one(v: nupur::rb::Value) -> bool {
+///     T.is(v)
+/// }
+/// ```
 pub struct TypedType<T: Payload, const N: usize = 0> {
     raw: DataType,
-    /// Whether its objects are made shareable between Ractors at birth
-    /// ([`TypedType::shareable`]).
-    shareable: bool,
     _t: PhantomData<fn() -> T>,
+    _static_only: StaticOnly,
 }
+
+/// What keeps a [`TypedType`] out of a `const`: a type with interior
+/// mutability is never promoted to a `'static` constant, so `&CONST` lives
+/// for its statement alone. It holds nothing and is never read.
+struct StaticOnly(core::cell::UnsafeCell<()>);
+
+// SAFETY: the cell is zero-sized and never read or written.
+unsafe impl Sync for StaticOnly {}
 
 impl<T: Payload, const N: usize> TypedType<T, N> {
     const fn with_flags(
         name: &'static CStr,
         parent: Option<&'static DataType>,
         embedded: bool,
-        shareable: bool,
     ) -> TypedType<T, N> {
         let flags = if embedded {
             DataFlags::EMBEDDABLE
         } else {
             DataFlags::SEPARATE
         };
-        let flags = if shareable {
-            flags.frozen_shareable()
-        } else {
-            flags
-        };
         TypedType {
-            shareable,
             raw: DataType::new(
                 name,
                 parent,
@@ -186,6 +200,7 @@ impl<T: Payload, const N: usize> TypedType<T, N> {
                 flags,
             ),
             _t: PhantomData,
+            _static_only: StaticOnly(core::cell::UnsafeCell::new(())),
         }
     }
 
@@ -193,31 +208,16 @@ impl<T: Payload, const N: usize> TypedType<T, N> {
     /// `ObjectSpace`, read as a C string for the life of the process - so a
     /// `'static` one, NUL-terminated by type.
     pub const fn base(name: &'static CStr) -> TypedType<T, N> {
-        Self::with_flags(name, None, false, false)
-    }
-
-    /// A base type whose objects are shared between Ractors: each is frozen
-    /// and made shareable as it is made ([`wrap`](Self::wrap)), together
-    /// with everything its slots reach, which `rb_ractor_make_shareable`
-    /// freezes too - so put in a slot only what may be frozen, or is
-    /// already. Two Ractors may then read the payload at once, which its
-    /// `Sync` bound makes sound; nothing else of the layer mutates it.
-    pub const fn shareable(name: &'static CStr) -> TypedType<T, N>
-    where
-        T: Sync,
-    {
-        Self::with_flags(name, None, false, true)
+        Self::with_flags(name, None, false)
     }
 
     /// A type deriving from `parent`, which holds the same payload and
-    /// slots: an object of this type is also one of `parent`'s, and is
-    /// shareable between Ractors when `parent`'s are (whose `T: Sync` was
-    /// asked when `parent` was made).
+    /// slots: an object of this type is also one of `parent`'s.
     ///
     /// `parent` is `'static`: its `rb_data_type_t`'s address is kept, and
     /// Ruby follows it for the life of the process.
     pub const fn derived(name: &'static CStr, parent: &'static TypedType<T, N>) -> TypedType<T, N> {
-        Self::with_flags(name, Some(&parent.raw), false, parent.shareable)
+        Self::with_flags(name, Some(&parent.raw), false)
     }
 
     /// Whether `v` is an object of this type or one deriving from it. Never
@@ -285,7 +285,7 @@ impl<T: Payload, const N: usize> TypedType<T, N> {
     }
 
     /// [`wrap`](Self::wrap)'s object as a bare `Value`, for an embedded
-    /// type, whose data is never borrowed.
+    /// type, whose data is never borrowed, and for `wrap_hidden`.
     fn wrap_value<R: Root>(
         &'static self,
         _: &crate::rb::Ruby,
@@ -301,11 +301,7 @@ impl<T: Payload, const N: usize> TypedType<T, N> {
                 roots.map(|v| Slot::of(sealed::Root::root_value(v).as_sys())),
             )
         }?;
-        let obj = Value::from_sys(obj);
-        if self.shareable {
-            crate::raw::ractor_make_shareable(obj)?;
-        }
-        Ok(obj)
+        Ok(Value::from_sys(obj))
     }
 }
 
@@ -363,11 +359,37 @@ impl<T: Payload + 'static, const N: usize> Typed<T, N> {
         &self.envelope().data
     }
 
-    /// Slot `I` (`I < N`, checked when it compiles).
+    /// Slot `I` (`I < N`, checked when it compiles). A slot that keeps a
+    /// hidden [`IntTable`](crate::table::IntTable) is read with
+    /// [`table`](Self::table), never as a `Value`: Ruby code handed a hidden
+    /// object crashes on it. Asked of one, this panics (the caller's
+    /// reasoning about the slot is wrong).
     #[inline]
     pub fn root<const I: usize>(&self) -> Value {
         const { assert!(I < N, "no such slot") };
         // SAFETY: the slots hold live values the object marks.
-        Value::from_sys(unsafe { self.envelope().roots[I].value() })
+        let v = unsafe { self.envelope().roots[I].value() };
+        #[allow(
+            clippy::panic,
+            reason = "a hidden table asked for as a Value: the caller's bug, and no Value may carry it"
+        )]
+        if nupur_sys::non_raising::hidden_p(v) {
+            panic!("nupur: slot {I} keeps a hidden table: read it with table::<{I}>()");
+        }
+        Value::from_sys(v)
+    }
+
+    /// The hidden [`IntTable`](crate::table::IntTable) slot `I` keeps, or
+    /// `None` for a slot that keeps anything else.
+    #[inline]
+    pub fn table<const I: usize>(&self) -> Option<crate::table::IntTable> {
+        const { assert!(I < N, "no such slot") };
+        // SAFETY: the slots hold live values the object marks.
+        let v = unsafe { self.envelope().roots[I].value() };
+        if nupur_sys::non_raising::hidden_p(v) {
+            crate::table::IntTable::from_value(Value::from_sys(v))
+        } else {
+            None
+        }
     }
 }

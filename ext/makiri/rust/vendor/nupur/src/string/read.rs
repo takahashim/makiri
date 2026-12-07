@@ -65,8 +65,8 @@ impl RString {
     /// flags, where Ruby keeps it inline for every encoding below
     /// `RUBY_ENCODING_INLINE_MAX` (the builtin three are 0-2), and compared
     /// with the builtin indices (`encoding`'s one table of them). Every strict read asks, so it
-    /// is on the hot path: `rb_enc_get` + `rb_utf8_encoding` cost Makiri's
-    /// `Node#[]` ~13%.
+    /// is on the hot path: `rb_enc_get` + `rb_utf8_encoding` cost an
+    /// attribute read (`Node#[]` in an HTML parser) ~13%.
     #[inline]
     pub fn reads_as_utf8_bytes(self) -> bool {
         crate::encoding::reads_as_utf8_index(self.encoding_index())
