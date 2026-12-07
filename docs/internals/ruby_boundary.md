@@ -2,7 +2,11 @@
 
 This file explains why the extension is shaped as it is where Rust meets
 Ruby: `CLAUDE.md` keeps the rules, and this is their reasoning and history.
-`ext/makiri/rust/nupur/src/lib.rs` states what the binding layer guarantees.
+`ext/makiri/rust/vendor/nupur/src/lib.rs` states what the binding layer
+guarantees. That directory is a copy of a tagged release of the Nupur
+repository: the layer's design and its checks (its test extension, lint
+self-test, raise survey and Verus proof) are kept there, and this file keeps
+what Makiri holds of it.
 
 ## Fail-closed, and the export gate
 
@@ -70,7 +74,7 @@ no walk of its own, so there is no latch-less one to call, as magnus's
 
 Two kinds of `extern "C"` function have no latch, on purpose:
 
-- The GC callbacks in `nupur/src/typed/callbacks.rs` run where nothing can be
+- The GC callbacks in `vendor/nupur/src/typed/callbacks.rs` run where nothing can be
   raised, and a half-freed object is worse than a stop. mark is proven
   unwind-free as it is; free and memsize run what the compiler cannot see
   through under `caught::quietly`, so a panic there leaks the payload or
@@ -89,7 +93,7 @@ callback is latched (above) and raises nothing.
 ### Proving unwind-freedom
 
 **Nothing that must not unwind can, and the compiler proves it**
-(`nupur/src/no_unwind.rs` for Nupur's sites, `engine/src/no_unwind.rs` for
+(`vendor/nupur/src/no_unwind.rs` for Nupur's sites, `engine/src/no_unwind.rs` for
 the engine's, `rake no_unwind`). An unwind out of an
 `extern "C"` function aborts, and so does a panic in a `Drop` that the GC
 runs or that runs while another panic unwinds. Each such body is a `Site`
@@ -283,7 +287,7 @@ owns the new set, never with a lifetime of its own.
 
 ### Every raising call is protected
 
-**Every C call that can raise is a wrapper in `nupur/src/raw/`, and every
+**Every C call that can raise is a wrapper in `vendor/nupur/src/raw/`, and every
 wrapper runs it under `rb_protect` and returns `Result`.** `nupur::raw` is
 private to Nupur; an extension reaches each wrapper through a value-level
 API.
@@ -308,8 +312,8 @@ where rb-sys is in reach. `unraising_call_in_raw` also refuses a wrapper in
 
 ### Classifying which functions raise
 
-Which C functions can raise is decided in `lints/nupur_lints`, in two lists
-in `raising.rs`:
+Which C functions can raise is decided in the Nupur repository's
+`lints/nupur_lints`, in two lists in `raising.rs`:
 
 - `NON_RAISING`: the functions the C API raise survey finds no path to a
   longjmp for;
@@ -333,9 +337,9 @@ cannot be. Its `typed` reading, a callee whose type matches the call's,
 drops 60 of those paths and leaves direct ones, which is what `REVIEWED`
 reasons cite.
 
-The survey's result is vendored in `lints/nupur_lints/raise_survey.json`
-(`script/update_raise_survey.rb`), and `rake dylint` runs
-`script/check_non_raising.rb`. It fails on:
+The survey's result is vendored in the Nupur repository
+(`lints/nupur_lints/raise_survey.json`, `script/update_raise_survey.rb`),
+and its `rake dylint` runs `script/check_non_raising.rb`. It fails on:
 
 - a `NON_RAISING` entry the survey finds a path for;
 - a `REVIEWED` entry it no longer finds one for, or one without a reason;
@@ -544,8 +548,9 @@ bug used to be found by review.
 
 `int` writes the rules once over a `Long` of either width, tested at both on
 any machine and held to rb-sys's `FIXNUM_MAX` / `fixable`. Verus proves
-them at both widths for every input (`verus/int.rs`): the Fixnum range,
-the Fixnum's bits, a length and a capacity. Outside it,
+them at both widths for every input: the Fixnum range, the Fixnum's bits, a
+length and a capacity. That proof (`verus/int.rs`) is in the Nupur
+repository, which holds its copy of the conversions to it. Outside it,
 `rake dylint`'s `c_integer_outside_int` refuses an integer `as` cast and any
 naming of `c_long` / `c_ulong` in Nupur and in `bridge` / `glue` / `init`.
 Convert with `From` / `TryFrom`; a length is a `usize`, an index an `i64`.

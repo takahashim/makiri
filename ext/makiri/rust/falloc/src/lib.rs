@@ -651,6 +651,6 @@ mod tests {
 /// nupur, built over rb-sys, cannot be. This is the crate where an `unsafe`
 /// may be allowed.
 #[cfg(test)]
-#[path = "../../nupur/src/utf8_copy.rs"]
+#[path = "../../vendor/nupur/src/utf8_copy.rs"]
 #[allow(dead_code, reason = "included for its tests; the API is nupur's")]
 mod utf8_copy;

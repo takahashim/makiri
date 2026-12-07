@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Miri over the Ruby-free code that holds `unsafe` - the `falloc` crate
-# (`try_box`) and `nupur::utf8_copy`, which its test build includes: their
+# (`try_box`) and `nupur::utf8_copy` (the vendored copy), which its test build includes: their
 # tests on Miri's interpreter, which reports undefined behaviour a run on
 # hardware passes over (CI: verify.yml). The engine forbids `unsafe`, so Miri
 # would only be running std there. Needs the nightly toolchain with the
@@ -43,15 +43,15 @@ task :no_unwind do
   end
   lib = Dir[File.join(target, "release", "libmakiri.{dylib,so}")].first or abort "no_unwind: no library built"
   # Two mechanisms, one per layer: Makiri's (`engine/src/no_unwind.rs`, the
-  # engine's `Drop`s) and nupur's (`nupur/src/no_unwind.rs`, the GC callbacks
+  # engine's `Drop`s) and nupur's (`vendor/nupur/src/no_unwind.rs`, the GC callbacks
   # and the trampolines; the guard and the protect thunk's site are in
-  # `nupur/sys/src/no_unwind.rs`), each with its control.
+  # `vendor/nupur/sys/src/no_unwind.rs`), each with its control.
   left = `nm -u #{lib.shellescape}`.lines.map(&:strip)
                                        .filter_map { |l| l[/(?:\A|\s)_?((?:makiri|nupur)_unwinds_\w+)\z/, 1] }.uniq.sort
   controls = %w[makiri_unwinds_self_test nupur_unwinds_self_test]
   dead = controls - left
   abort "no_unwind: a control site was optimized away - the check is not live: #{dead.join(", ")}" unless dead.empty?
   sites = left - controls
-  abort "no_unwind: these sites can unwind (see engine/src/no_unwind.rs, nupur/src/no_unwind.rs): #{sites.join(", ")}" unless sites.empty?
+  abort "no_unwind: these sites can unwind (see engine/src/no_unwind.rs, vendor/nupur/src/no_unwind.rs): #{sites.join(", ")}" unless sites.empty?
   puts "no_unwind: every site is unwind-free; both controls are live"
 end

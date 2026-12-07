@@ -5,7 +5,8 @@
 # buffer, the work budgets' one rule, the strict UTF-8 decoder with the XML
 # Char scan, the XML character classes, the XPath Number gate, the
 # word-at-a-time scans (the tokenizer's seek4, the line table), and the XML
-# reference expander, and Nupur's C-integer conversions. The copies are checked
+# reference expander. (Nupur's C-integer conversions are proved in the Nupur
+# repository, verus/int.rs.) The copies are checked
 # against the source first - every line only Verus needs ends in `// [verus]`,
 # and the rest of the body must be the source's, token for token - so a
 # change to `grow_capacity` fails here until the proof is redone. VERUS names
@@ -46,11 +47,7 @@ VERUS_COPIES = [
   end,
   ["ext/makiri/rust/engine/src/ceiling_buf.rs", "ext/makiri/rust/verus/ceiling_buf.rs", "copy_small"],
   # nupur's copy of it, which writes a String in place (`utf8_str_filled`).
-  ["ext/makiri/rust/nupur/src/string/make.rs", "ext/makiri/rust/verus/ceiling_buf.rs", "copy_small"],
-  # Nupur's C-integer conversions, one copy per width of a C `long`.
-  *%w[fixable_in posfixable_in fixnum_bits len capacity flonum_bits].map do |name|
-    ["ext/makiri/rust/nupur/sys/src/int.rs", "ext/makiri/rust/verus/int.rs", name]
-  end,
+  ["ext/makiri/rust/vendor/nupur/src/string/make.rs", "ext/makiri/rust/verus/ceiling_buf.rs", "copy_small"],
   *%w[as_slice append append_growing raise_limit reserve steal content_limit
       content_limit_for grow_to].map do |name|
     ["ext/makiri/rust/engine/src/ceiling_buf.rs", "ext/makiri/rust/verus/ceiling_buf.rs", "Buf::#{name}"]
@@ -58,7 +55,7 @@ VERUS_COPIES = [
 ].freeze
 # The files `rake verus` verifies.
 VERUS_PROOFS = %w[ptr_table.rs ceiling_buf.rs limits.rs utf8.rs xpath_number.rs xml_chars.rs swar.rs
-                     source_lines.rs xml_expand.rs int.rs].freeze
+                     source_lines.rs xml_expand.rs].freeze
 
 # The bodies of every `fn name` in `src` - `Type::name` for the ones in
 # `impl ... Type` - as tokens: lines marked `// [verus]` and comments (line
@@ -155,8 +152,7 @@ end
 # purpose. The canaries may hold none.
 VERUS_TRUSTED = { "ptr_table.rs" => 4, "ceiling_buf.rs" => 4, "limits.rs" => 0, "utf8.rs" => 0,
                   "xpath_number.rs" => 0, "xml_chars.rs" => 0,
-                  "swar.rs" => 0, "source_lines.rs" => 1, "xml_expand.rs" => 3,
-                  "int.rs" => 1 }.freeze
+                  "swar.rs" => 0, "source_lines.rs" => 1, "xml_expand.rs" => 3 }.freeze
 # Verus's `admit()` takes no argument, which tells it from a function named
 # `admit` (`limits.rs`).
 VERUS_TRUST = /#\[verifier::external(?:_body)?\]|\bassume_specification\b|\bassume\(|\badmit\(\s*\)/

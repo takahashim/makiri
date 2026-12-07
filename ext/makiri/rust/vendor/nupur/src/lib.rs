@@ -114,7 +114,7 @@
 //! cannot be made outside it; only nightly's rustdoc checks the error each
 //! names (`rake rust:compile_fail`).
 //!
-//! Its behaviour is checked without Makiri too: `test/ext` is an extension
+//! Its behaviour is checked without Makiri too: the repository's `test/ext` is an extension
 //! of a few methods over the layer alone, and `test/spec` the specs that load
 //! it (`rake nupur:spec`) - a panic in a method, below the GVL release and in
 //! a Hash walk, a block's exits, a slot under collection and compaction, a

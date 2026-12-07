@@ -1,10 +1,10 @@
 [package]
 name = "nupur"
-version = "0.0.1"
+version = "0.18.0"
 edition = "2021"
 rust-version = "1.95"
 publish = false
-description = "A Ruby binding layer for extensions in Rust: values, exceptions, method trampolines, TypedData and the GVL, over rb-sys (written for Makiri)"
+description = "A Ruby binding layer for extensions in Rust: values, exceptions, method trampolines, TypedData and the GVL, over rb-sys"
 
 [lib]
 path = "src/lib.rs"
@@ -21,4 +21,4 @@ alloc-inject = ["nupur_sys/alloc-inject"]
 [dependencies]
 # Ruby's C API, through the one crate that depends on rb-sys (`sys/`): Nupur
 # names `nupur_sys::`, never rb-sys.
-nupur_sys = { path = "sys", version = "0.0.1" }
+nupur_sys = { path = "sys", version = "0.18.0" }

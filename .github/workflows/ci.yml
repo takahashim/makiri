@@ -99,11 +99,6 @@ jobs:
           cargo clippy -p makiri_engine --no-default-features --tests -- -D warnings
           cargo clippy -p makiri_engine --tests -- -D warnings
           cargo clippy --manifest-path reference/Cargo.toml --all-features --tests -- -D warnings
-          cargo clippy --manifest-path nupur/test/ext/Cargo.toml -- -D warnings
-          # nupur's documentation is what an extension on the layer reads
-          # first: a link that resolves nowhere, or to an item it cannot see,
-          # fails.
-          RUSTDOCFLAGS="-D warnings" cargo doc -p nupur -p nupur_sys --no-deps --all-features
 
       # The same lints where a C `long` is 32 bits. On every other runner
       # `c_long` is `i64` itself, so a cast that truncates on Windows is a
@@ -123,7 +118,6 @@ jobs:
         run: |
           cargo fmt --all -- --check
           cargo fmt --manifest-path reference/Cargo.toml -- --check
-          cargo fmt --manifest-path nupur/test/ext/Cargo.toml -- --check
 
       # The cargo-fuzz crate is a separate crate that nothing else here builds,
       # so an engine API change used to break it silently until the nightly
@@ -191,24 +185,19 @@ jobs:
         env:
           THREADING: ${{ (matrix.os == 'ubuntu-latest' && matrix.ruby == '3.4') && '1' || '' }}
 
-      # nupur's guarantees through its own test extension, nothing of
-      # Makiri's (rakelib/nupur.rake). Not on Windows yet: the test crate
-      # has not been built for the MinGW target the extension needs there.
-      - name: nupur's own specs
-        if: runner.os != 'Windows'
-        run: bundle exec rake nupur:spec
-
       - name: Smoke-load the gem
         shell: bash
         run: bundle exec ruby -Ilib -r makiri -e 'p Makiri::VERSION'
 
-  # The crate's own lints (ext/makiri/rust/lints: nupur_lints, the layer's
-  # guarantees - a Ruby value kept where the GC's stack scan does not see
-  # it, for one - and makiri_lints, Makiri's policy). They are rustc plugins,
-  # so they run on the nightly lints/rust-toolchain.toml pins (with
-  # rustc-dev) rather than the stable the build uses; `rake dylint` runs them
-  # over the extension, the engine and nupur, and then their self-test. No
-  # Lexbor: none of the three reads it.
+  # The crate's own lints: nupur_lints (the layer's guarantees - a Ruby value
+  # kept where the GC's stack scan does not see it, for one), which
+  # cargo-dylint fetches from the Nupur repository at the commit the copy in
+  # vendor/nupur was taken at, and makiri_lints (Makiri's policy,
+  # ext/makiri/rust/lints). They are rustc plugins, so they run on the nightly
+  # lints/rust-toolchain.toml pins (with rustc-dev) rather than the stable the
+  # build uses; `rake dylint` first checks the copy of Nupur is unedited, runs
+  # them over the extension and the engine, and then their self-test. No
+  # Lexbor: none of them reads it.
   dylint:
     name: nupur_lints
     runs-on: ubuntu-latest

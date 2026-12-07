@@ -9,11 +9,10 @@ lib/makiri/                Ruby API (Document, Node, Element, NodeSet,
                            XPathContext, ...)
 ext/makiri/rust/           the extension (package makiri_rs, lib `makiri`)
                            and the root of a workspace with `engine/`,
-                           `falloc/`, `nupur/` and `nupur/sys/`.
-                           `reference/`, `fuzz/`, `lints/` and
-                           `nupur/test/ext` (`nupur_test`) are crates of
-                           their own, each its own `[workspace]` (see
-                           "Workspaces")
+                           `falloc/`, `vendor/nupur/` and
+                           `vendor/nupur/sys/`. `reference/`, `fuzz/` and
+                           `lints/` are crates of their own, each its own
+                           `[workspace]` (see "Workspaces")
   extconf.rb               hands the crate to cargo via create_rust_makefile;
                            owns the link arguments and the export trim. It
                            builds no Lexbor (`rake lexbor` does, for the
@@ -40,14 +39,18 @@ ext/makiri/rust/           the extension (package makiri_rs, lib `makiri`)
                            namespaces/dom_names/kwargs for argument reading;
                            each node module owns its read/mutate/css/
                            serialize). All `unsafe`-free
-  nupur/                   the Ruby binding layer, a crate of its own over
-                           rb-sys (through `sys/`). `nupur/src/lib.rs` is
-                           the one statement of what it guarantees, what an
-                           extension must uphold and what checks each, and
-                           holds its module list; read it before touching
-                           the boundary. `test/` is its own extension and
-                           specs (`rake nupur:spec`). See "nupur and the
-                           extension"
+  vendor/nupur/            the Ruby binding layer, a crate over rb-sys
+                           (through `sys/`). It is a copy of a tagged
+                           release of the Nupur repository
+                           (`rakelib/nupur.rake` pins it; the record is
+                           `vendor/nupur.sha256`), never edited here: a
+                           change is made there, tagged, and copied in.
+                           `src/lib.rs` is the one statement of what it
+                           guarantees, what an extension must uphold and
+                           what checks each, and holds its module list;
+                           read it before touching the boundary. Its test
+                           extension and specs stay in the Nupur repository.
+                           See "nupur and the extension"
     sys/                   Ruby's C API for nupur (crate `nupur_sys`), the
                            one crate that depends on rb-sys. It holds the
                            protection (`protect`: the `rb_protect` thunk,
@@ -191,9 +194,6 @@ ext/makiri/rust/           the extension (package makiri_rs, lib `makiri`)
                            `end`, whatever the word
     source_lines.rs        `lines_build`: the line table is exactly 0 and
                            the offset past each newline, for every input
-    int.rs                 `nupur_sys::int` at both widths of a C `long`: the
-                           Fixnum range exactly, the Fixnum's bits, and a
-                           length and a capacity that never truncate
     xml_expand.rs          `xml::chars::expand`: `scan_char_ref` answers the
                            digits' exact value or refuses (never wraps), and
                            `expand_into` writes no more than it reads, so
@@ -227,7 +227,7 @@ docs/design_doc.ja.md      authoritative design (read this)
 
 ## Workspaces
 
-`reference/`, `fuzz/`, `lints/` and `nupur/test/ext` each declare their own
+`reference/`, `fuzz/` and `lints/` each declare their own
 `[workspace]`, so the extension workspace's Cargo.lock - the one a source
 install builds from - holds nothing of Lexbor's, and its build scripts read
 no Lexbor header.
@@ -260,7 +260,7 @@ fallible `Box<T>` has no stable safe spelling; that is why falloc is a crate
 of its own. Outside Nupur the only others are `Init_makiri`'s call to
 `run_init` (`src/init.rs`) and the `rake no_unwind` check build's sites
 (`engine/src/no_unwind.rs`); `rake unsafe:boundaries` counts each. Its test
-build includes `nupur/src/utf8_copy.rs` for Miri.
+build includes `vendor/nupur/src/utf8_copy.rs` for Miri.
 
 ## The engine boundary
 
@@ -277,7 +277,7 @@ keep a structure's invariants are `bridge/`'s. `rake dylint`'s
 `ruby_surface_in_bridge` fails on a method defined - or an argument list
 split - in `bridge/`.
 
-The C calls that can raise are Nupur's own (`nupur/src/raw/`, private to it),
+The C calls that can raise are Nupur's own (`vendor/nupur/src/raw/`, private to it),
 as is the wrap-then-store constructor; a raise becomes `Err` there.
 
 These gates hold the boundary:
@@ -294,8 +294,8 @@ These gates hold the boundary:
 - rb-sys is `nupur_sys`'s alone among the shipped crates: the extension,
   the engine and Nupur do not depend on it, so none can name Ruby's C API,
   and `nupur_sys` re-exports no C function and no `VALUE`. (Nupur's test
-  extension, `nupur/test/ext`, depends on rb-sys for its build, and names
-  none of it.) That is the dependencies' rule, not a lint's. `rake dylint`
+  extension, in the Nupur repository, depends on rb-sys for its build, and
+  names none of it.) That is the dependencies' rule, not a lint's. `rake dylint`
   holds the C calls that can raise, inside `nupur_sys`, to its protection.
 - A `Value` is made from a raw `VALUE` only in `nupur_sys`
   (`nupur_sys::value::Value::from_raw`, `unsafe`); Nupur and the extension

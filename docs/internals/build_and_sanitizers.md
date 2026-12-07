@@ -111,7 +111,7 @@ dropped the way a new `.c` could.
 
 **Adding a crate does.** rake-compiler runs that Makefile only when a file
 `ext.source_pattern` (`Rakefile`) lists is newer than the built extension. The
-pattern lists the extension, `nupur`, `engine`, `falloc` and the workspace's
+pattern lists the extension, `vendor/nupur`, `engine`, `falloc` and the workspace's
 manifest, lock file and `build.rs`. A crate the extension comes to depend on
 goes there too; otherwise an edit to that crate alone leaves `rake compile` on
 the old bundle, and `rake spec` tests it without saying so.

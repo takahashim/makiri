@@ -170,14 +170,14 @@ dependencies = [
 
 [[package]]
 name = "nupur"
-version = "0.0.1"
+version = "0.18.0"
 dependencies = [
  "nupur_sys",
 ]
 
 [[package]]
 name = "nupur_sys"
-version = "0.0.1"
+version = "0.18.0"
 dependencies = [
  "rb-sys",
 ]
