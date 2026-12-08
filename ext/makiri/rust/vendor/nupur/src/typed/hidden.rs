@@ -44,7 +44,10 @@ impl<T: Payload + 'static, const N: usize> TypedType<T, N> {
         fill: impl FnOnce(&T) -> Result<(), Error>,
     ) -> Result<Typed<T, N>, Error> {
         let klass = birth.klass;
-        let made = Typed::new(self.wrap_value(ruby, birth)?);
+        for &(_, v) in ivars {
+            self.shareable_or_refuse(v)?;
+        }
+        let made = Typed::new(self.wrap_unshared(ruby, birth)?);
         let written = ivars
             .iter()
             .try_for_each(|&(id, v)| crate::raw::ivar_set(made.value(), id, v));
@@ -52,7 +55,12 @@ impl<T: Payload + 'static, const N: usize> TypedType<T, N> {
         let hidden = unsafe { Hidden::hide(made, klass) };
         written?;
         fill(hidden.data())?;
-        hidden.show()
+        let shown = hidden.show()?;
+        /* Frozen and marked last, once its ivars are written and its class
+         * is back: all it reaches was checked shareable, so this runs no
+         * Ruby. */
+        self.share(shown.value())?;
+        Ok(shown)
     }
 }
 

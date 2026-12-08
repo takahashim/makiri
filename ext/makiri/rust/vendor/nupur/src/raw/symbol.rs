@@ -21,11 +21,15 @@ pub(crate) fn intern(_: &Ruby, name: &str) -> Result<Id, Error> {
     .map(Id::from_raw)
 }
 
-/// `rb_intern` of a NUL-terminated name: as [`intern`].
+/// A NUL-terminated name, interned as UTF-8 by [`intern`]: `ArgumentError`
+/// for one that is not UTF-8. Not `rb_intern`, which interns its name as
+/// US-ASCII, so a name past ASCII would be one no Ruby source spells.
 #[inline]
-pub(crate) fn intern_cstr(_: &Ruby, name: &core::ffi::CStr) -> Result<Id, Error> {
-    let p = name.as_ptr();
-    call_allocating(|inside| unsafe { nupur_sys::raising::rb_intern(inside, p) }).map(Id::from_raw)
+pub(crate) fn intern_cstr(ruby: &Ruby, name: &core::ffi::CStr) -> Result<Id, Error> {
+    let name = name
+        .to_str()
+        .map_err(|_| crate::rb::error::arg_error("a name that is not UTF-8"))?;
+    intern(ruby, name)
 }
 
 /// The Symbol of the UTF-8 `name`: [`intern`] and `rb_id2sym`, which raises

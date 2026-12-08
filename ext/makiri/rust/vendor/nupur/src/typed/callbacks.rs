@@ -65,13 +65,15 @@ pub(super) unsafe extern "C" fn free_cb<T: Payload, const N: usize>(ptr: *mut c_
         // read again - and the data came from `rb_data_typed_object_zalloc`'s
         // `xcalloc`, so it goes back to `ruby_xfree`, as
         // `TypedData_Make_Struct`'s data does.
-        /* The drop is a read and `quietly`: a type whose drop the compiler
-         * cannot show unwind-free (a tree's recursive glue) is caught rather
-         * than unwound into the collector. */
+        /* Dropped in place, where the payload lived all its life - not a
+         * copy on the collector's stack, whose address would be a stranger's
+         * to anything the payload registered itself with - and `quietly`: a
+         * type whose drop the compiler cannot show unwind-free (a tree's
+         * recursive glue) is caught rather than unwound into the collector. */
         unsafe {
-            let data = core::ptr::addr_of!((*(ptr as *const Envelope<T, N>)).data).read();
-            let reported = crate::caught::quietly(0, || data.reported_external());
-            crate::caught::quietly((), || drop(data));
+            let data = core::ptr::addr_of_mut!((*(ptr as *mut Envelope<T, N>)).data);
+            let reported = crate::caught::quietly(0, || (*data).reported_external());
+            crate::caught::quietly((), || core::ptr::drop_in_place(data));
             give_back(reported);
             nupur_sys::non_raising::xfree_in_dfree(ptr);
         }
@@ -84,18 +86,22 @@ pub(super) unsafe extern "C" fn free_embedded_cb<T: Payload, const N: usize>(ptr
             return;
         }
         // SAFETY: as `free_cb`, for an embeddable type: the payload is dropped
-        // and the memory is left to Ruby - the object's own slot when it was
-        // embedded, and data Ruby frees after this callback when it was not.
-        let data = unsafe { core::ptr::addr_of!((*(ptr as *const Envelope<T, N>)).data).read() };
-        let reported = crate::caught::quietly(0, || data.reported_external());
-        crate::caught::quietly((), || drop(data));
+        // in place and the memory is left to Ruby - the object's own slot
+        // when it was embedded, and data Ruby frees after this callback when
+        // it was not.
+        let data = unsafe { core::ptr::addr_of_mut!((*(ptr as *mut Envelope<T, N>)).data) };
+        // SAFETY: as above.
+        let reported = crate::caught::quietly(0, || unsafe { (*data).reported_external() });
+        // SAFETY: as above; the payload is never read again.
+        crate::caught::quietly((), || unsafe { core::ptr::drop_in_place(data) });
         // SAFETY: a free callback.
         unsafe { give_back(reported) };
     })
 }
 
 /// The bytes the object owns beyond what Ruby counts itself. For a plain
-/// type that is the whole envelope (Ruby counts its slot, not the data it
+/// type that is the whole envelope, its padding included, and what the
+/// payload owns beyond its struct (Ruby counts its slot, not the data it
 /// points at); for an embeddable one Ruby counts the envelope - as part of
 /// the slot it is embedded in, or by the allocation's own size when it is
 /// not - so only what the payload owns beyond its struct is left.
@@ -112,12 +118,12 @@ pub(super) unsafe extern "C" fn memsize_cb<T: Payload, const N: usize, const EMB
          * still referenced, so it must be unwind-free itself.) */
         // SAFETY: as `mark_cb`.
         let data = unsafe { &(*(ptr as *const Envelope<T, N>)).data };
-        let slots = core::mem::size_of::<[nupur_sys::value::Root; N]>();
         let bytes = crate::caught::quietly(0, || {
+            let beyond = data.memsize().saturating_sub(core::mem::size_of::<T>());
             if EMBEDDABLE {
-                data.memsize().saturating_sub(core::mem::size_of::<T>())
+                beyond
             } else {
-                data.memsize().saturating_add(slots)
+                beyond.saturating_add(core::mem::size_of::<Envelope<T, N>>())
             }
         });
         nupur_sys::size_t::try_from(bytes).unwrap_or(nupur_sys::size_t::MAX)

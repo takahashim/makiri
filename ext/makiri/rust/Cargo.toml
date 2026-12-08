@@ -42,7 +42,7 @@ exclude = ["fuzz", "lints", "reference"]
 # copy in `vendor/nupur` was taken at (`rakelib/nupur.rake`; `rake dylint`
 # holds the two together); Makiri's own are `lints/`.
 libraries = [
-  { git = "https://github.com/takahashim/nupur", rev = "39b979f0493cfe075310e0dca4151b8280319313", pattern = "lints/nupur_lints" },
+  { git = "https://github.com/takahashim/nupur", rev = "1f5cda3b9bf5f7092d474363ec0d31f3abdf0fd7", pattern = "lints/nupur_lints" },
   { path = "lints/makiri_lints" },
 ]
 
@@ -85,7 +85,7 @@ falloc = { path = "falloc", version = "0.0.1" }
 # release: rakelib/nupur.rake): every `unsafe` that talks to Ruby,
 # behind safe types - the one layer between the glue and Ruby. rb-sys comes with it,
 # through `nupur_sys` (`vendor/nupur/sys/`) alone; neither this crate nor `nupur` names it.
-nupur = { path = "vendor/nupur", version = "0.19.0" }
+nupur = { path = "vendor/nupur", version = "0.20.0" }
 
 # `unwind`, so a panic reaches Ruby as an exception instead of killing the host
 # process. Every method's trampoline (`bridge::rb::method::finish`) catches a

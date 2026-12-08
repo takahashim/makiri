@@ -45,6 +45,7 @@
 use core::ffi::{c_char, c_int, c_void};
 
 use crate::rb::value::AsSys;
+use crate::rb::ReprValue;
 use crate::rb::{
     Error, ExceptionClass, Float, Id, Integer, RArray, RClass, RHash, RModule, RString, Range,
     Ruby, Symbol, Value,

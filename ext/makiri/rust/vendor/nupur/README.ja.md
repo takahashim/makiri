@@ -6,7 +6,7 @@ Nupurを使った拡張ライブラリでは、RustからRubyのC APIを安全�
 
 Ruby と連携するすべての `unsafe` コードは、ただ一つの例外（`Init_`）を除いて Nupur またはその配下のクレートに実装されています。なお拡張ライブラリの `Init_` は定義を `run_init` に渡します。
 
-## レイヤー構成（上から順に）：
+### レイヤー構成（上から順に）：
 
 ```
 extension   拡張ライブラリ: 拡張に含まれる Ruby メソッド
@@ -30,7 +30,10 @@ Nupur のルールの大半は型とクレートの依存関係に組み込ま�
 - **ラップされたオブジェクトが、そのデータの借用よりも長く生存すること** データには `typed::Typed` ハンドルを通してのみアクセスでき、このハンドルは最後の借用が終わるまでオブジェクトを生存させ続けます。
 - **String はコピーによって読み込まれること** String のスライスが外部へ渡されることはありません。テキストはコピーされたうえで `std` のバリデータによって UTF-8 であることが検証され、String がキャッシュしている coderange は信頼しません。
 - **C の整数型変換が1か所に集約されていること**（`nupur_sys::int`） Windows では C の `long` が 32 ビットになるため、変換処理はどちらのビット幅でも機能するよう一箇所に書かれ、両方のビット幅でテストされ、さらに Verus で証明されています（`verus/int.rs`）。
-- **拡張が Ractor セーフであることを宣言すれば**（`rb::method::declare_ractor_safe`）**、2 つの Ractor がこのレイヤを同時に実行できること** どの Ractor からでも読み取れるもの以外に、Nupur の状態は Ractor 間で共有されません。ラップされたオブジェクトは自身の Ractor にとどまります。Ruby が shareable にできる型はありません。
+- **拡張機能が Ractor セーフであることを宣言すれば（`rb::method::declare_ractor_safe`）、複数の Ractor から同時にこのレイヤを実行できること** Nupur が Ractor 間で共有するのは、どの Ractor からでも安全に読み取れるデータだけです。デフォルトでは、ラップされたオブジェクトはそれを作成した Ractor の中にとどまります。Ractor 間でオブジェクトを共有したい場合は、その型を共有可能として宣言してください（`TypedType::shareable`）。これには以下の要件・挙動が伴います。
+  - `Sync` を実装したペイロードであること
+  - スロット内の値がすでに共有可能であること
+  - オブジェクトの作成時に自動的に freeze（凍結）されること
 
 ### 型では担保できないこと
 
@@ -120,7 +123,7 @@ Magnus の方が記述は容易です。引数や戻り値を自動で変換し�
 | --- | --- |
 | `rb` | `Value` とクラス検査済みハンドル、`Error`、`method!` / `function!` トランポリン、クラスやモジュールの定義。任意のオブジェクトの公開メソッドを呼び出す `rb::call` |
 | `typed` | TypedData。Rust ペイロードの Ruby オブジェクトとしてのラップ、スロットと GC コールバック、GC に報告するメモリ量 |
-| `gvl` | GVL を解放した状態での本体処理の実行（`without_gvl`）、または Ruby からスレッドを戻すよう求められたときに停止する処理（`without_gvl_cancellable`。本体処理が `Cancel` に問い合わせる） |
+| `gvl` | GVL を解放した状態での本体処理の実行（`without_gvl`）、または Ruby からスレッドを戻すよう求められたときに停止する処理（`without_gvl_cancellable`。本体処理が `Cancel` に問い合わせる）。中断を求められても何も起きなかった場合、再度本体処理を行う。 |
 | `build` | Array、Hash、数値、Symbol、UTF-8 String の生成 |
 | `string`, `encoding`, `utf8_copy` | String のコピー読み込み（UTF-8 検証済みの `read_utf8` またはバイト列の `read_bytes`）。UTF-8 String の生成（有効とされたテキストの `utf8_str`（`&str` を受け取る）または呼び出し側が UTF-8 とみなすバイト列の `utf8_str_trusting`）、および ASCII-8BIT 文字列（`binary_str`）。エンコーディング |
 | `args`, `hash` | メソッド引数の読み取り、および宣言済みキーワード引数の読み取り（`Kwargs::only`、それ以外は拒否）。Hash の走査 |
@@ -153,6 +156,7 @@ cargo test -p nupur -p nupur_sys
 bundle exec rake nupur:spec
 bundle exec rake no_unwind
 bundle exec rake unsafe:boundaries
+bundle exec rake oom
 ```
 
 `rake nupur:spec` はテスト用拡張機能（リポジトリの `test/ext`、このレイヤ上にわずかなメソッドを載せただけのもの）をビルドし、その隣にあるスペック（`test/spec`）を実行します。テストの対象は、メソッド内、GVL 解放処理の下、および Hash 走査中のパニック、ブロックからの脱出、GC とコンパクション下でのスロット、検証済み String の読み込みなどです。CI では Linux と macOS 上で実行されます。
@@ -160,3 +164,5 @@ bundle exec rake unsafe:boundaries
 `nupur_sys` の compile-fail ドキュメントテストは、そのトークンや値をクレート外で生成できないことを示します。各テストが指定するエラーを検査できるのは nightly 版の rustdoc のみであるため、`rake rust:compile_fail` が nightly 環境でこれらを実行します。
 
 `rake no_unwind` は `--cfg nupur_no_unwind` を付けてテスト用拡張機能をリリースビルドし、どの `no_unwind` サイトもアンワインドできないこと、さらに比較対象となるコントロールサイトが引き続き検出されることを確認します。サイトが証明されるのは拡張機能がそのサイトをリンクしている場合のみであるため、開発ビルドでまず、レイヤが宣言するすべてのサイトをリンクしているかを確認します。`rake unsafe:boundaries` は各ファイルの `unsafe` の出現回数と `#![forbid(unsafe_code)]` の有無を、`script/check_unsafe_boundaries.rb` 内のテーブルと照合します（`rake unsafe:fix` でテーブルを書き換えます）。これらはいずれも CI 上の Linux で実行されます。
+
+`rake oom` はレイヤの OOM 掃引です。`alloc-inject` を付けたテスト用拡張機能を専用のビルドディレクトリに作り、レイヤのメモリを確保する C 呼び出しと、失敗しうる String のヒープコピーを、1 つずつ順に失敗させます。値の構築、String の読み取りと生成、オブジェクトのラップ、Hash の走査、yield、エラーメッセージの組み立て、メソッド呼び出しのシナリオを使います（`script/check_oom.rb`）。失敗はすべて `NoMemoryError` として現れ（ただしエラーメッセージの組み立てはエラー処理の途中で動くため raise できず、代わりに `"error"` を返します）、Ruby から届くオブジェクトはすべて動作し、同じシナリオを再実行すれば元の結果になる必要があります。失敗させるのは、ウォームアップの実行後の定常状態での呼び出しです。初回の実行だけが行う呼び出し（ID のインターン、定数の検索など）は失敗させません。拡張機能は同じフック（`inject::install`）で自分のコードを掃引できます。`test/ext/src/oom.rs` が例です。

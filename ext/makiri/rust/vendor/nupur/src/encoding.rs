@@ -208,8 +208,10 @@ impl Encoding {
     }
 
     /// A copy of `str` tagged with this encoding instead of its own: its
-    /// bytes read as this encoding's. Allocating, so a raise
-    /// (`NoMemoryError`, or `ArgumentError` from the tag) is returned.
+    /// bytes read as this encoding's, whether or not they are valid in it -
+    /// the reader that follows decides (`rb_str_encode` raises
+    /// `InvalidByteSequenceError` or replaces). Allocating, so a raise
+    /// (`NoMemoryError`) is returned.
     pub(crate) fn relabel(self, str: RString) -> Result<RString, Error> {
         /* The copy is on this frame, where the conservative scan sees it. */
         let copy = crate::raw::str_dup(str)?;

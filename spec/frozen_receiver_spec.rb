@@ -17,7 +17,7 @@ RSpec.describe "FrozenError from a frozen node's mutators" do
     it "names the receiver and sets #receiver" do
       e = frozen_error(node) { |n| mutate.(n) }
       expect(e).to be_a(FrozenError)
-      expect(e.message).to eq("can't modify frozen #{node.class}: #{node.inspect}")
+      expect(e.message).to eq("can't modify frozen #{node.class}")
       expect(e.receiver).to equal(node)
     end
   end

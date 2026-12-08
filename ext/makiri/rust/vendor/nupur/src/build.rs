@@ -33,13 +33,6 @@ pub fn ary_cat(a: RArray, vals: &[Value]) -> Result<(), Error> {
     raw::ary_cat(a, vals)
 }
 
-/// `pairs` - key, value, key, value - into `h`, in one protected call, a
-/// later key's value replacing an earlier one's. A key must be a String or
-/// a Symbol, as for [`aset`].
-pub fn hash_insert_pairs(h: RHash, pairs: &[Value]) -> Result<(), Error> {
-    raw::hash_bulk_insert(h, pairs)
-}
-
 /// An empty Hash.
 pub fn hash(ruby: &Ruby) -> Result<RHash, Error> {
     raw::hash_new(ruby)
@@ -49,6 +42,52 @@ pub fn hash(ruby: &Ruby) -> Result<RHash, Error> {
 /// `raw::hash_aset`).
 pub fn aset(h: RHash, k: impl ReprValue, v: impl ReprValue) -> Result<(), Error> {
     raw::hash_aset(h, k.as_value(), v.as_value())
+}
+
+/// A Hash filled from Rust and shown to Ruby once whole ([`finish`]): until
+/// then it is hidden, so no Ruby code - one a value being parsed runs, or
+/// `ObjectSpace` - can freeze it, walk it or write into it, and a batch of
+/// pairs goes in with one protected call ([`insert_pairs`]) rather than one
+/// a pair. Dropped unfinished, it is left hidden, for the GC.
+///
+/// [`finish`]: HashFill::finish
+/// [`insert_pairs`]: HashFill::insert_pairs
+pub struct HashFill(raw::HiddenHash);
+
+impl HashFill {
+    /// An empty Hash, hidden.
+    pub fn new(ruby: &Ruby) -> Result<HashFill, Error> {
+        raw::HiddenHash::new(ruby).map(HashFill)
+    }
+
+    /// `pairs` - key, value, key, value - in one protected call, a later
+    /// key's value replacing an earlier one's (and one already held). A key
+    /// must be a String or a Symbol, as for [`aset`]; an odd count is an
+    /// `ArgumentError`.
+    pub fn insert_pairs(&mut self, pairs: &[Value]) -> Result<(), Error> {
+        self.0.bulk_insert(pairs)
+    }
+
+    /// `h[k] = v`, as [`aset`].
+    pub fn aset(&mut self, k: impl ReprValue, v: impl ReprValue) -> Result<(), Error> {
+        self.0.aset(k.as_value(), v.as_value())
+    }
+
+    /// How many keys it holds: fewer than the pairs put in where a key
+    /// repeated.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether it holds no key.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The Hash, shown: Ruby code may find it from here on.
+    pub fn finish(self, ruby: &Ruby) -> Result<RHash, Error> {
+        self.0.show(ruby)
+    }
 }
 
 /// An Integer. Inlined, so a Fixnum is its bits at the call, with no call

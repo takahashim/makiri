@@ -10,19 +10,21 @@ pub(crate) fn ary_new_capa(_: &Ruby, capa: usize) -> Result<RArray, Error> {
     typed(v, RArray::from_value, "a C call made no Array")
 }
 
-/// `rb_ary_push`: raises `NoMemoryError`, and `FrozenError` for a frozen
-/// Array.
+/// `rb_ary_push`: raises `NoMemoryError`; a frozen Array is
+/// [`check_frozen`]'s `FrozenError`, before the call.
 #[inline]
 pub(crate) fn ary_push(a: RArray, v: Value) -> Result<(), Error> {
+    check_frozen(a.as_value())?;
     let (a, v) = (a.as_sys(), v.as_sys());
     call_allocating(|inside| unsafe { nupur_sys::raising::rb_ary_push(inside, a, v) }).map(|_| ())
 }
 
 /// `rb_ivar_set` for a hidden ivar (a name without `@`, so Ruby code cannot
-/// see it): raises `FrozenError` for a frozen object and
-/// `NoMemoryError`.
+/// see it): raises `NoMemoryError`; a frozen object (an immediate is one)
+/// is [`check_frozen`]'s `FrozenError`, before the call.
 #[inline]
 pub(crate) fn ivar_set(obj: Value, id: crate::rb::HiddenId, v: Value) -> Result<(), Error> {
+    check_frozen(obj)?;
     let (o, v, id) = (obj.as_sys(), v.as_sys(), id.as_raw());
     call_allocating(|inside| unsafe { nupur_sys::raising::rb_ivar_set(inside, o, id, v) })
         .map(|_| ())
@@ -90,6 +92,70 @@ pub(crate) fn hidden_hash_new(ruby: &Ruby) -> Result<RHash, Error> {
     Ok(h)
 }
 
+/// A Hash being filled, hidden ([`hidden_hash_new`]) until [`show`]: no
+/// Ruby code can find it, so nothing freezes it, walks it or writes into it
+/// meanwhile - which is what lets [`bulk_insert`] use
+/// `rb_hash_bulk_insert`, Ruby's own fill of a Hash it has just made, which
+/// checks neither a frozen Hash nor one under iteration.
+///
+/// [`show`]: HiddenHash::show
+/// [`bulk_insert`]: HiddenHash::bulk_insert
+pub(crate) struct HiddenHash(RHash);
+
+impl HiddenHash {
+    #[inline]
+    pub(crate) fn new(ruby: &Ruby) -> Result<HiddenHash, Error> {
+        hidden_hash_new(ruby).map(HiddenHash)
+    }
+
+    /// `pairs` - key, value, key, value - in one call (`rb_hash_bulk_insert`),
+    /// a later key's value replacing an earlier one's; a String key is
+    /// frozen as `rb_hash_aset` freezes one. A key must be one Ruby hashes
+    /// in C, as [`hash_aset`] requires - anything else, or an odd count, is
+    /// refused before the call. Raises `NoMemoryError`.
+    #[inline]
+    pub(crate) fn bulk_insert(&self, pairs: &[Value]) -> Result<(), Error> {
+        if !pairs.len().is_multiple_of(2) {
+            return Err(crate::rb::error::arg_error(
+                "an odd number of keys and values",
+            ));
+        }
+        for k in pairs.iter().step_by(2) {
+            plain_key_or_refuse(*k)?;
+        }
+        bulk_insert_hidden(self.0, pairs)
+    }
+
+    /// One pair, as [`hash_aset`].
+    #[inline]
+    pub(crate) fn aset(&self, k: Value, v: Value) -> Result<(), Error> {
+        hash_aset(self.0, k, v)
+    }
+
+    /// How many keys it holds.
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The Hash, shown as one (`rb_obj_reveal`): Ruby code may find it from
+    /// here on. `NoMemoryError` leaves it hidden, for the GC.
+    #[inline]
+    pub(crate) fn show(self, ruby: &Ruby) -> Result<RHash, Error> {
+        obj_reveal(self.0.as_value(), ruby.class_hash().as_value())?;
+        Ok(self.0)
+    }
+}
+
+/// `rb_hash_bulk_insert` of `pairs`, checked, into `h` - a [`HiddenHash`]'s
+/// alone, which no Ruby code can have frozen or be walking.
+#[inline]
+fn bulk_insert_hidden(h: RHash, pairs: &[Value]) -> Result<(), Error> {
+    let n = c_len(pairs.len(), "too many keys and values for one Hash")?;
+    let (h, p) = (h.as_sys(), pairs.as_ptr().cast::<nupur_sys::value::Value>());
+    call_allocating(|inside| unsafe { nupur_sys::raising::rb_hash_bulk_insert(inside, n, p, h) })
+}
+
 /// `rb_ary_new_from_values`: a new Array of `vals`, in one call. Raises
 /// `NoMemoryError`.
 #[inline]
@@ -103,42 +169,24 @@ pub(crate) fn ary_from_values(_: &Ruby, vals: &[Value]) -> Result<RArray, Error>
     typed(v, RArray::from_value, "a C call made no Array")
 }
 
-/// `rb_ary_cat`: append `vals` to `a`, in one call. Raises `NoMemoryError`,
-/// and `FrozenError` for a frozen Array.
+/// `rb_ary_cat`: append `vals` to `a`, in one call. Raises `NoMemoryError`;
+/// a frozen Array is refused as [`ary_push`] refuses it.
 #[inline]
 pub(crate) fn ary_cat(a: RArray, vals: &[Value]) -> Result<(), Error> {
+    check_frozen(a.as_value())?;
     let n = c_len(vals.len(), "too many values for one Array")?;
     let (a, p) = (a.as_sys(), vals.as_ptr().cast::<nupur_sys::value::Value>());
     call_allocating(|inside| unsafe { nupur_sys::raising::rb_ary_cat(inside, a, p, n) }).map(|_| ())
 }
 
-/// `rb_hash_bulk_insert`: `pairs` (key, value, key, value, ...) into `h`,
-/// in one call, a later key's value replacing an earlier one's. Every key
-/// must be one Ruby hashes in C, as [`hash_aset`] requires - anything else,
-/// or an odd count, is refused before the call. Raises `NoMemoryError`, and
-/// `FrozenError` for a frozen Hash.
-#[inline]
-pub(crate) fn hash_bulk_insert(h: RHash, pairs: &[Value]) -> Result<(), Error> {
-    if !pairs.len().is_multiple_of(2) {
-        return Err(crate::rb::error::arg_error(
-            "an odd number of keys and values",
-        ));
-    }
-    for k in pairs.iter().step_by(2) {
-        plain_key_or_refuse(*k)?;
-    }
-    let n = c_len(pairs.len(), "too many keys and values for one Hash")?;
-    let (h, p) = (h.as_sys(), pairs.as_ptr().cast::<nupur_sys::value::Value>());
-    call_allocating(|inside| unsafe { nupur_sys::raising::rb_hash_bulk_insert(inside, n, p, h) })
-}
-
 /// `rb_hash_aset` for a Symbol or String key, whose hash Ruby computes
 /// itself ([`crate::rb::value::plain_key`]): any other key - an instance of a
 /// String subclass included - would have its `#hash` and `#eql?` called, so
-/// it is a `TypeError` here. Raises `NoMemoryError`, and `FrozenError` for a
-/// frozen Hash.
+/// it is a `TypeError` here. Raises `NoMemoryError`; a frozen Hash is
+/// refused as [`ary_push`] refuses a frozen Array.
 #[inline]
 pub(crate) fn hash_aset(h: RHash, k: Value, v: Value) -> Result<(), Error> {
+    check_frozen(h.as_value())?;
     plain_key_or_refuse(k)?;
     let (h, k, v) = (h.as_sys(), k.as_sys(), v.as_sys());
     call_allocating(|inside| unsafe { nupur_sys::raising::rb_hash_aset(inside, h, k, v) })
@@ -249,33 +297,46 @@ pub(crate) fn range_values(r: Range) -> Result<(Value, Value, bool), Error> {
     Ok((Value::from_sys(beg), Value::from_sys(end), excl != 0))
 }
 
-/// `rb_big2ll`: raises `RangeError` past an `i64`. For a Bignum only - the C
-/// reads a Bignum's header unchecked - so it has one caller,
-/// `Integer::to_i64`, which answers a Fixnum itself.
+/// `n` for one of the `big2*` calls, which read a Bignum's header
+/// unchecked, so a Fixnum (an immediate, no header at all) would be read as
+/// memory: the internal error instead. Their callers answer a Fixnum
+/// themselves, so this is the check the C does not make, not a branch any
+/// value takes.
+fn bignum_or_refuse(n: Integer) -> Result<nupur_sys::value::Value, Error> {
+    if n.is_fixnum() {
+        return Err(crate::rb::error::internal_error(
+            "a Fixnum handed to a call that reads a Bignum",
+        ));
+    }
+    Ok(n.as_sys())
+}
+
+/// `rb_big2ll`: raises `RangeError` past an `i64`. For a Bignum only (a
+/// Fixnum is refused, [`bignum_or_refuse`]); `Integer::to_i64` answers a
+/// Fixnum itself.
 pub(crate) fn big2ll(n: Integer) -> Result<i64, Error> {
-    let n = n.as_sys();
+    let n = bignum_or_refuse(n)?;
     Ok(i64::from(call(|inside| unsafe {
         nupur_sys::raising::rb_big2ll(inside, n)
     })?))
 }
 
 /// `rb_big2ull`: raises `RangeError` past a `u64`. For a non-negative Bignum
-/// only (a negative one would wrap), so it has one caller,
-/// `Integer::to_u64`, which refuses a negative value and answers a Fixnum
-/// itself.
+/// only: a Fixnum is refused ([`bignum_or_refuse`]), and a negative one
+/// would wrap, which `Integer::to_u64`, its one caller, refuses first; it
+/// answers a Fixnum itself.
 pub(crate) fn big2ull(n: Integer) -> Result<u64, Error> {
-    let n = n.as_sys();
+    let n = bignum_or_refuse(n)?;
     Ok(u64::from(call(|inside| unsafe {
         nupur_sys::raising::rb_big2ull(inside, n)
     })?))
 }
 
 /// `rb_big2str(n, 10)`: a Bignum's decimal digits, as a new US-ASCII String.
-/// Raises `NoMemoryError`. For a Bignum only (the C reads a Bignum's digits
-/// unchecked), so it has one caller, `Integer::to_decimal`,
-/// which writes a Fixnum itself.
+/// Raises `NoMemoryError`. For a Bignum only (a Fixnum is refused,
+/// [`bignum_or_refuse`]); `Integer::to_decimal` writes a Fixnum itself.
 pub(crate) fn big2str(n: Integer) -> Result<RString, Error> {
-    let n = n.as_sys();
+    let n = bignum_or_refuse(n)?;
     let v = call_allocating(|inside| unsafe { nupur_sys::raising::rb_big2str(inside, n, 10) })?;
     typed(v, RString::from_value, "a C call made no String")
 }

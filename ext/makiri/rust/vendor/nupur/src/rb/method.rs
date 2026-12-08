@@ -62,7 +62,7 @@ pub struct CArgv(*const Value);
 /// Run a method's body: its `Ok` value is the method's result, its `Err` is
 /// raised, a panic is the internal error (`rb::error::INTERNAL_ERROR`). The raise happens here, after
 /// `f` has returned - every destructor of the method's frames has run - and
-/// the error's own message has been released ([`Error::raise`]).
+/// the error's own message has been released ([`raise`]).
 ///
 /// # Safety
 /// Called only from a trampoline Ruby itself calls - the expansion of
@@ -79,12 +79,13 @@ pub unsafe fn finish(f: impl FnOnce(&Ruby) -> Result<Value, Error>) -> Value {
         // held. The one token a method's body sees is this one.
         let ruby = unsafe { entry_token() };
         /* A method starts with no exit pending: every trampoline resumes its
-         * own before it returns (below, and `Error::raise`), so this only
+         * own before it returns (below, and `raise`), so this only
          * makes sure. */
         // SAFETY: a method starts here, so no exit of its is pending.
         unsafe { crate::raw::reset_pending_exit() };
         if unfinished() {
-            crate::rb::error::internal_error(UNFINISHED_MSG).raise(&ruby)
+            // SAFETY: the trampoline's last act; nothing is owned on the way.
+            unsafe { raise(crate::rb::error::internal_error(UNFINISHED_MSG), &ruby) }
         }
         let e = match std::panic::catch_unwind(AssertUnwindSafe(|| f(&ruby))) {
             /* An exit the method caught and dropped is resumed, not lost:
@@ -96,8 +97,27 @@ pub unsafe fn finish(f: impl FnOnce(&Ruby) -> Result<Value, Error>) -> Value {
             Ok(Err(e)) => e,
             Err(payload) => crate::rb::error::internal_error(crate::caught::panic_message(payload)),
         };
-        e.raise(&ruby)
+        // SAFETY: the trampoline's last act; nothing is owned on the way.
+        unsafe { raise(e, &ruby) }
     })
+}
+
+/// Raise `e`: its exception made and raised, or its exit resumed
+/// ([`Error::into_exit`]) - a `longjmp` to Ruby's frame.
+///
+/// # Safety
+///
+/// The last act of a trampoline or `Init_`, which Ruby called: the `longjmp`
+/// runs no destructor of the frames it leaves, so nothing may be owned on
+/// the way.
+#[inline]
+unsafe fn raise(e: Error, ruby: &Ruby) -> ! {
+    match e.into_exit(ruby) {
+        // SAFETY: the contract.
+        crate::rb::error::Exit::Exception(v) => unsafe { crate::raw::exc_raise(v) },
+        // SAFETY: the contract; the state is one a protected call caught.
+        crate::rb::error::Exit::Jump(state) => unsafe { crate::raw::resume(state) },
+    }
 }
 
 /// [`finish`] for an arity -1 method: `f` is handed the arguments as a slice
@@ -377,11 +397,14 @@ macro_rules! __trampoline {
 ///
 /// The layer's part holds already: what it keeps for the process is
 /// [`Shareable`](super::Shareable), a non-local exit is pending per thread,
-/// and no wrapped object can leave its Ractor (it is never shareable, and,
-/// its class having no allocator, cannot be copied or moved to another). The
-/// extension's part is its own: its statics, what its methods assume the GVL
-/// serialises (only one Ractor's threads now), and no Marshal hook on a
-/// class of wrapped objects, through which a Ractor would copy one.
+/// and a wrapped object leaves its Ractor only when its type is shareable
+/// (`TypedType::shareable`: frozen, its payload `Sync`); any other is never
+/// shareable and, its class having no allocator, cannot be copied or moved
+/// to another. The extension's part is its own: its statics, what its
+/// methods assume the GVL serialises (only one Ractor's threads now - and a
+/// shareable payload is read by several Ractors at once), and no Marshal
+/// hook on a class of wrapped objects, through which a Ractor would copy
+/// one.
 pub fn declare_ractor_safe(ruby: &Ruby) {
     // SAFETY: under the GVL (`&Ruby`); sets the running thread's extension
     // config.
@@ -444,24 +467,30 @@ pub unsafe fn run_init(
                  * killed thread must end. */
                 Ok(Ok(())) => match crate::raw::pending_exit() {
                     None => (),
-                    Some(exit) => exit.raise(&ruby),
+                    // SAFETY: `Init_`'s last act; nothing is owned on the way.
+                    Some(exit) => unsafe { raise(exit, &ruby) },
                 },
                 /* Stopped half-way: marked, then raised (an exit pending
-                 * goes first, `Error::raise`). */
+                 * goes first, `raise`). */
                 Ok(Err(e)) => {
                     UNFINISHED.store(true, Ordering::Relaxed);
-                    e.raise(&ruby)
+                    // SAFETY: `Init_`'s last act; nothing is owned on the way.
+                    unsafe { raise(e, &ruby) }
                 }
                 Err(payload) => {
                     UNFINISHED.store(true, Ordering::Relaxed);
-                    crate::rb::error::internal_error(crate::caught::panic_message(payload))
-                        .raise(&ruby)
+                    let e = crate::rb::error::internal_error(crate::caught::panic_message(payload));
+                    // SAFETY: `Init_`'s last act; nothing is owned on the way.
+                    unsafe { raise(e, &ruby) }
                 }
             },
-            Ok(Err(e)) => e.raise(&ruby),
+            // SAFETY: `Init_`'s last act; nothing is owned on the way.
+            Ok(Err(e)) => unsafe { raise(e, &ruby) },
             /* Nothing is defined yet: the panic is raised, as a method's. */
             Err(payload) => {
-                crate::rb::error::internal_error(crate::caught::panic_message(payload)).raise(&ruby)
+                let e = crate::rb::error::internal_error(crate::caught::panic_message(payload));
+                // SAFETY: `Init_`'s last act; nothing is owned on the way.
+                unsafe { raise(e, &ruby) }
             }
         }
     })
