@@ -10,6 +10,13 @@ use crate::rb::error::{Builtin, Error};
 use crate::rb::ruby::Ruby;
 
 impl Integer {
+    /// Whether it is a Fixnum - an immediate, with no Bignum header for the
+    /// `big2*` calls to read.
+    #[inline]
+    pub(crate) fn is_fixnum(self) -> bool {
+        non_raising::fixnum_p(self.0 .0)
+    }
+
     /// As a `u64`; a negative value or one out of range is `RangeError`.
     #[inline]
     pub fn to_u64(self) -> Result<u64, Error> {

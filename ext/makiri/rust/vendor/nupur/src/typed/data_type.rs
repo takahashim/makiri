@@ -48,6 +48,18 @@ pub(super) fn typed_data(v: Value, ty: &'static DataType) -> Result<*mut c_void,
     }
 }
 
+/// Whether `v` is an object of type `ty` (or one deriving from it) whose data
+/// was allocated: an object [`typed_data`] accepts.
+pub(super) fn is_whole(v: Value, ty: &'static DataType) -> bool {
+    let sv = v.as_sys();
+    /* An object the allocation of whose data failed is of the type, but
+     * no reader may have it. */
+    // SAFETY: the pointer is read only once `v` is known to be a TypedData
+    // object of `ty`.
+    nupur_sys::non_raising::rb_typeddata_is_kind_of(sv, ty)
+        && !unsafe { data_pointer(sv) }.is_null()
+}
+
 /// The data pointer of a TypedData object, read without a check.
 ///
 /// # Safety
@@ -81,6 +93,12 @@ pub(super) fn typed_data_known(v: Value, ty: &'static DataType) -> *mut c_void {
         p
     }
 }
+
+/// The strictest alignment `xcalloc`'s data is relied on for: two words,
+/// what malloc gives on every target Ruby runs on - 16 bytes on a 64-bit
+/// one, but 8 on a 32-bit one (Windows' among them), where a 16-aligned
+/// payload would be misaligned.
+const MALLOC_ALIGN: usize = 2 * core::mem::size_of::<usize>();
 
 /// Make a `klass` object of data type `ty` with room for an envelope, and
 /// write `data` and `roots` into it: `TypedData_Make_Struct`, the C API's own
@@ -116,7 +134,7 @@ pub(super) unsafe fn wrap_built<T, const N: usize>(
     roots: [nupur_sys::value::Root; N],
 ) -> Result<nupur_sys::value::Value, Error> {
     const { assert!(core::mem::size_of::<Envelope<T, N>>() != 0) };
-    const { assert!(core::mem::align_of::<Envelope<T, N>>() <= 16) }; /* malloc's alignment */
+    const { assert!(core::mem::align_of::<Envelope<T, N>>() <= MALLOC_ALIGN) };
     let obj = crate::raw::typed_object_zalloc(klass, core::mem::size_of::<Envelope<T, N>>(), ty)?;
     let p = data_pointer(obj) as *mut Envelope<T, N>;
     if p.is_null() {

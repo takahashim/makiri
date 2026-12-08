@@ -83,10 +83,13 @@ pub(crate) fn str_locktmp(s: RString) -> Result<(), Error> {
     call(|inside| unsafe { nupur_sys::raising::rb_str_locktmp(inside, v) }).map(|_| ())
 }
 
-/// `rb_enc_associate`: `s` itself, tagged `enc`. Raises `FrozenError` for a
-/// frozen String, and `ArgumentError` for an encoding its bytes cannot carry.
+/// `rb_enc_associate`: `s` itself, tagged `enc`. A frozen String is
+/// [`check_frozen`]'s `FrozenError`, before the call; nothing checks that its bytes are valid in `enc` (Ruby's
+/// check of that is commented out), so a String may come back broken in
+/// it.
 #[inline]
 pub(crate) fn enc_associate(s: RString, enc: Encoding) -> Result<RString, Error> {
+    check_frozen(s.as_value())?;
     let (v, e) = (s.as_sys(), enc.as_raw());
     let r = call(|inside| unsafe { nupur_sys::raising::rb_enc_associate(inside, v, e) })?;
     typed(r, RString::from_value, "a C call made no String")
@@ -99,14 +102,11 @@ pub(crate) fn enc_associate(s: RString, enc: Encoding) -> Result<RString, Error>
 #[inline]
 pub(crate) fn str_encode(s: RString, enc: Encoding, flags: c_int) -> Result<RString, Error> {
     let (v, e) = (s.as_sys(), enc.as_raw());
+    /* The Encoding object first, in a protection of its own: one C call
+     * that can raise to each. */
+    let to = call(|inside| unsafe { nupur_sys::raising::rb_enc_from_encoding(inside, e) })?;
     let r = call_allocating(|inside| unsafe {
-        nupur_sys::raising::rb_str_encode(
-            inside,
-            v,
-            nupur_sys::raising::rb_enc_from_encoding(inside, e),
-            flags,
-            inside.ruby().qnil(),
-        )
+        nupur_sys::raising::rb_str_encode(inside, v, to, flags, inside.ruby().qnil())
     })?;
     typed(r, RString::from_value, "a C call made no String")
 }

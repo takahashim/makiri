@@ -1,6 +1,6 @@
 [package]
 name = "nupur"
-version = "0.19.0"
+version = "0.20.0"
 edition = "2021"
 rust-version = "1.95"
 publish = false
@@ -21,4 +21,4 @@ alloc-inject = ["nupur_sys/alloc-inject"]
 [dependencies]
 # Ruby's C API, through the one crate that depends on rb-sys (`sys/`): Nupur
 # names `nupur_sys::`, never rb-sys.
-nupur_sys = { path = "sys", version = "0.19.0" }
+nupur_sys = { path = "sys", version = "0.20.0" }

@@ -11,10 +11,22 @@ use super::value::{AsSys, HiddenId, RClass, RModule, ReprValue, Value};
 /// `rb_attr_get`: a hidden ivar's value, or nil. Runs no Ruby code (an
 /// attribute read, not a method call), and raises nothing in any Ractor (a
 /// [`HiddenId`] is a name the Ractor checks do not apply to).
+///
+/// Ruby keeps objects of its own under names of this kind - a Struct
+/// class's `__members__` is an Array with no class (`rb_obj_hide`'s) - and
+/// a hidden object handed on crashes whoever reads its class. One is
+/// answered as nil, as an ivar never set is.
 #[inline]
 pub fn ivar_get(obj: Value, id: HiddenId) -> Value {
     // SAFETY: a live object, and a `HiddenId` is never an `@` name.
     Value::from_sys(unsafe { nupur_sys::non_raising::attr_get_hidden(obj.as_sys(), id.as_raw()) })
+}
+
+/// Whether `v` is an immediate (a Fixnum, a Symbol, a flonum, `nil`):
+/// a value with no header, which no flag of an object's describes.
+#[inline]
+pub(crate) fn is_immediate(v: Value) -> bool {
+    nupur_sys::non_raising::special_const_p(v.as_sys())
 }
 
 /// Set the hidden ivar `id` (a name without `@`, so Ruby code cannot see it)

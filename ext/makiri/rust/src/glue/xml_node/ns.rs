@@ -16,6 +16,13 @@ use crate::init::MOD_XML;
 use crate::xml::model::{ArenaKind, Document as XmlDoc, NodeId};
 
 /// `Makiri::XML::Namespace`, the Ruby `Data` class the queries make.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "Makiri's own constant, defined at load; no autoload or const_missing is set on it"
+    )
+)]
 fn ns_class(ruby: &Ruby) -> Result<RClass, Error> {
     let v = MOD_XML.defined(ruby)?.const_get(ruby, "Namespace")?;
     RClass::from_value(v)

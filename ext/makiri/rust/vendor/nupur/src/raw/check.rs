@@ -11,18 +11,21 @@ pub(crate) fn sym2str(sym: Symbol) -> Result<RString, Error> {
     typed(s, RString::from_value, "a C call made no String")
 }
 
-/// `rb_check_frozen` returning its `FrozenError` rather than raising it.
+/// `FrozenError` for a frozen `v`, returned rather than raised: the check
+/// `rb_check_frozen` makes, and every mutator of Ruby's C makes again.
 ///
-/// The error is Ruby's own - the message naming the receiver and `#receiver`
-/// set - because the check still runs, protected. An unfrozen value, every
-/// mutator's normal case, makes no call.
+/// Not Ruby's own, which words its message with `v.inspect` - the caller's
+/// Ruby, run on a path the layer holds to run none - so each mutator here
+/// checks first, and the C's own check never finds a frozen value. The
+/// message names `v` as [`crate::describe::Describe`] does, without a call,
+/// and `#receiver` is `v`, as Ruby's (`Error::frozen`). An unfrozen value,
+/// every mutator's normal case, makes no call.
 #[inline]
 pub(crate) fn check_frozen(v: Value) -> Result<(), Error> {
     if !crate::rb::ReprValue::is_frozen(v) {
         return Ok(());
     }
-    let v = v.as_sys();
-    call(|inside| unsafe { nupur_sys::raising::rb_check_frozen(inside, v) })
+    Err(Error::frozen(v))
 }
 
 /// `rb_range_beg_len` with `err = 0` over a collection of `count` elements:

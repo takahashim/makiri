@@ -7,7 +7,7 @@ for every C call that can raise. Every `unsafe` that talks to Ruby is in
 Nupur or in the crate under it, but one: the extension's `Init_`, which hands
 its definitions to `run_init`.
 
-The layers, from the top:
+### The layers, from the top:
 
 ```
 extension   the extension's own Ruby methods
@@ -68,11 +68,15 @@ that breaks one does not compile. `src/lib.rs` states each in full.
 - **A C integer is converted in one place** (`nupur_sys::int`). A C `long`
   is 32 bits on Windows, so the conversions are written once for either
   width, tested at both and proved at both (`verus/int.rs`).
-- **Two Ractors may run the layer at once**, once the extension declares
-  itself Ractor-safe (`rb::method::declare_ractor_safe`). Nothing of
-  Nupur's is shared between them but what any Ractor may read, and a
-  wrapped object stays in its Ractor: no type is one Ruby may make
-  shareable.
+- **Multiple Ractors can run the layer at the same time** once the extension
+  declares itself Ractor-safe (`rb::method::declare_ractor_safe`).
+  Nupur only shares data between Ractors that is safe for any Ractor to read.
+  By default, a wrapped object stays confined to the Ractor that created it.
+  To share it across Ractors, mark its type as shareable (`TypedType::shareable`),
+  which requires:
+    - A `Sync` payload
+    - Already-shareable values in its slots
+    - Freezing the object upon creation (handled automatically)
 
 ### What the types do not hold
 
@@ -244,6 +248,7 @@ cargo test -p nupur -p nupur_sys
 bundle exec rake nupur:spec
 bundle exec rake no_unwind
 bundle exec rake unsafe:boundaries
+bundle exec rake oom
 ```
 
 `rake nupur:spec` builds the test extension (the repository's `test/ext`, a few methods over
@@ -263,3 +268,17 @@ links it, so a dev build first checks that it links every site the layer
 declares. `rake unsafe:boundaries` holds each file's count of `unsafe` and its
 `#![forbid(unsafe_code)]` to the tables in `script/check_unsafe_boundaries.rb`
 (`rake unsafe:fix` rewrites them). CI runs both on Linux.
+
+`rake oom` is the layer's OOM sweep. It builds the test extension with
+`alloc-inject` in a build directory of its own and fails each allocating C
+call and each fallible heap copy of a String in turn, over scenarios that
+build values, read and make Strings, wrap objects, walk a Hash, yield, word
+an error and call a method (`script/check_oom.rb`). Each failure must come
+out as `NoMemoryError` - but an error's wording, which runs on an error path
+and must not raise, answers `"error"` instead - every object Ruby can reach
+must still work, and the scenario run again must answer as before. The
+calls swept are those of a scenario's steady state, after a warm-up run: a
+call only a first run makes (an ID interned, a constant looked up) is not
+failed. An extension sweeps its own code
+with the same hooks (`inject::install`); `test/ext/src/oom.rs` is an
+example.

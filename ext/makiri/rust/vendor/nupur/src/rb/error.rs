@@ -1,6 +1,6 @@
 //! [`Error`]: a Ruby exception to raise, or one that was raised.
 //!
-//! Nothing here raises until `Error::raise`, which only a method's
+//! Nothing here raises until `rb::method::raise`, which only a method's
 //! trampoline calls, once every Rust frame of the method has returned. Until
 //! then an error is an ordinary value, returned up through `?` with every
 //! destructor on the way run.
@@ -131,6 +131,9 @@ pub struct Error(Kind);
 enum Kind {
     /// An exception of `class` with a message, made when it is raised.
     New(ErrorClass, Text),
+    /// A `FrozenError` for `receiver`, made when it is raised: its message
+    /// worded without a call, as Ruby's own would call `#inspect`.
+    Frozen(Value, crate::msg::Msg),
     /// An exception object - one a protected C call caught.
     Exception(Value),
     /// A non-local exit a protected call caught that is not an exception -
@@ -208,6 +211,27 @@ impl Error {
         msg.into_error(class.into())
     }
 
+    /// `FrozenError` for the frozen `receiver` (`raw::check_frozen`):
+    /// "can't modify frozen Class", and the value itself where
+    /// [`crate::describe::Describe`] writes it without a call (a String, a
+    /// Symbol, an immediate).
+    #[cold]
+    pub(crate) fn frozen(receiver: Value) -> Error {
+        use crate::describe::{ClassName, Describe};
+        let v = receiver;
+        let msg =
+            if crate::rb::object::is_immediate(v) || crate::rb::RString::from_value(v).is_some() {
+                crate::msg::Msg::format(format_args!(
+                    "can't modify frozen {}: {}",
+                    ClassName(v),
+                    Describe(v)
+                ))
+            } else {
+                crate::msg::Msg::format(format_args!("can't modify frozen {}", ClassName(v)))
+            };
+        Error(Kind::Frozen(receiver, msg))
+    }
+
     /// The exception a protected call caught (`raw::protect`).
     #[inline]
     pub(crate) fn exception(exc: Value) -> Error {
@@ -236,6 +260,10 @@ impl Error {
             Kind::New(c, _) => {
                 crate::rb::object::class_inherits(c.resolve(ruby).as_value(), class.as_value())
             }
+            Kind::Frozen(..) => crate::rb::object::class_inherits(
+                ruby.exception_frozen_error().as_value(),
+                class.as_value(),
+            ),
             Kind::Exception(v) => v.is_kind_of(class),
             Kind::Jump(_) => false,
         }
@@ -270,36 +298,51 @@ impl Error {
         Wording(self, ruby)
     }
 
-    /// Raise it. Only a method's trampoline calls this, as its last act:
-    /// the raise is a `longjmp` over every frame up to Ruby's, which runs no
-    /// destructor, so nothing may be owned on the way - and nothing is.
+    /// What raising it leaves by: the exception, made now, or the exit
+    /// to resume. Only a method's trampoline calls this, for its last act
+    /// (`rb::method::raise`, which `longjmp`s).
     ///
     /// An exit still pending ([`crate::raw::pending_exit`]) goes first,
     /// whatever this error is: the method dropped the exit's own `Err`, and
     /// a `throw` or a kill must not be lost for the error that followed it.
     #[inline]
-    pub(crate) fn raise(self, ruby: &Ruby) -> ! {
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        expect(
+            runs_callers_ruby,
+            reason = "the exception class's initialize, as rb_raise runs it for every C extension's raise"
+        )
+    )]
+    pub(crate) fn into_exit(self, ruby: &Ruby) -> Exit {
         let mut e = crate::raw::pending_exit().unwrap_or(self);
         loop {
-            let exc = match e.0 {
-                Kind::Jump(state) => crate::raw::resume(state),
-                Kind::Exception(v) => v,
-                /* Made under `rb_protect`: the String and the object are
-                 * allocations, and an exception class's `initialize` is
-                 * Ruby's. A failure there is raised in its place. */
+            /* Made under `rb_protect`: the String and the object are
+             * allocations, and an exception class's `initialize` is Ruby's.
+             * A failure there is raised in its place. */
+            let made = match e.0 {
+                Kind::Jump(state) => return Exit::Jump(state),
+                Kind::Exception(v) => return Exit::Exception(v),
                 Kind::New(class, msg) => {
-                    match crate::raw::exception_new(ruby, class.resolve(ruby), msg.as_bytes()) {
-                        Ok(v) => v,
-                        Err(again) => {
-                            e = again;
-                            continue;
-                        }
-                    }
+                    crate::raw::exception_new(ruby, class.resolve(ruby), msg.as_bytes())
+                }
+                Kind::Frozen(receiver, msg) => {
+                    crate::raw::frozen_error_new(ruby, msg.as_bytes(), receiver)
                 }
             };
-            crate::raw::exc_raise(exc)
+            match made {
+                Ok(v) => return Exit::Exception(v),
+                Err(again) => e = again,
+            }
         }
     }
+}
+
+/// How a method leaves when it fails ([`Error::into_exit`]).
+pub(crate) enum Exit {
+    /// Raise this exception (`rb_exc_raise`).
+    Exception(Value),
+    /// Resume this non-local exit (`rb_jump_tag`).
+    Jump(c_int),
 }
 
 /// An exception [`Error::rescue`] handled: proof that what was dropped was
@@ -314,6 +357,7 @@ impl fmt::Display for Wording<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 .0 {
             Kind::New(_, msg) => f.write_str(msg.as_str()),
+            Kind::Frozen(_, msg) => f.write_str(msg.as_str()),
             Kind::Exception(v) => crate::describe::ExceptionText(self.1, *v).fmt(f),
             Kind::Jump(_) => f.write_str("error"),
         }
@@ -324,6 +368,7 @@ impl core::fmt::Debug for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match &self.0 {
             Kind::New(_, msg) => write!(f, "Error({:?})", msg.as_str()),
+            Kind::Frozen(_, msg) => write!(f, "Error({:?})", msg.as_str()),
             Kind::Exception(_) => f.write_str("Error(<exception>)"),
             Kind::Jump(state) => write!(f, "Error(<jump {state}>)"),
         }

@@ -81,9 +81,12 @@
 //!   may read: a static keeps only a [`rb::Shareable`] value (a class or a
 //!   module), a pending exit is the native thread's own, and a wrapped
 //!   object never leaves its Ractor - its class, having no allocator,
-//!   cannot be copied or moved to another, and no type is one Ruby may
-//!   make shareable (`RUBY_TYPED_FROZEN_SHAREABLE` is never set). An
-//!   extension opts in at `Init_`
+//!   cannot be copied or moved to another, and its type is not one Ruby may
+//!   make shareable - unless the type is declared shareable
+//!   ([`typed::TypedType::shareable`]): then its payload is `Sync` by the
+//!   constructor's bound, what its slots keep is shareable already, and
+//!   the object is frozen and marked shareable as it is made. An extension
+//!   opts in at `Init_`
 //!   ([`rb::method::declare_ractor_safe`]).
 //!
 //! Most of these are types and dependencies. What they cannot state rests on

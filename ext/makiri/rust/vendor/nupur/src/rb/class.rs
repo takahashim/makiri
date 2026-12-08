@@ -22,10 +22,27 @@ pub(crate) fn c_name(name: &str) -> Result<CName, Error> {
 
 /// What a class and a module both are: a namespace that holds constants,
 /// methods and other classes.
-pub trait Module: ReprValue {
+///
+/// Sealed: Ruby's C reads its receiver as a class or module unchecked (its
+/// method table, its constant table), so only the layer's class and module
+/// handles - each made from a value checked to be one - are `Module`s. An
+/// extension's own type wrapping any value cannot be one:
+///
+/// ```compile_fail,E0277
+/// use nupur::rb::{class::Module, ReprValue, Value};
+/// #[derive(Clone, Copy)]
+/// struct Fake(Value);
+/// impl ReprValue for Fake {
+///     fn as_value(self) -> Value {
+///         self.0
+///     }
+/// }
+/// impl Module for Fake {}
+/// ```
+pub trait Module: ReprValue + sealed::Sealed {
     /// `class name < superclass` under this module.
     fn define_class(self, name: &str, superclass: RClass) -> Result<RClass, Error> {
-        crate::raw::define_class_under(self.as_value(), &c_name(name)?, superclass)
+        crate::raw::define_class_under(self, &c_name(name)?, superclass)
     }
 
     /// A class `name` under this module whose instances are the layer's
@@ -50,13 +67,13 @@ pub trait Module: ReprValue {
     ) -> Result<DataClass, Error> {
         let c = c_name(name)?;
         let id = crate::rb::Id::intern(ruby, &c)?;
-        if crate::raw::const_defined_at(self.as_value(), id)? {
+        if crate::raw::const_defined_at(self, id)? {
             return Err(crate::rb::error::type_error(format_args!(
                 "{name} is already defined: a class of wrapped objects is made by the extension, not taken over"
             )));
         }
         let sup = superclass.map_or_else(|| ruby.class_object(), |d| d.0);
-        let class = crate::raw::define_class_under(self.as_value(), &c, sup)?;
+        let class = crate::raw::define_class_under(self, &c, sup)?;
         crate::raw::undef_alloc_func(class)?;
         Ok(DataClass(class))
     }
@@ -64,7 +81,7 @@ pub trait Module: ReprValue {
     /// An exception class `name < superclass` under this module.
     fn define_error(self, name: &str, superclass: ExceptionClass) -> Result<ExceptionClass, Error> {
         let sup = RClass::from_known(superclass.as_value());
-        let class = crate::raw::define_class_under(self.as_value(), &c_name(name)?, sup)?;
+        let class = crate::raw::define_class_under(self, &c_name(name)?, sup)?;
         /* A class under an exception class is one; checked all the same. */
         ExceptionClass::from_value(class.as_value()).ok_or_else(|| {
             crate::rb::error::internal_error("a class under an exception class is not one")
@@ -73,37 +90,42 @@ pub trait Module: ReprValue {
 
     /// `module name` under this module.
     fn define_module(self, name: &str) -> Result<RModule, Error> {
-        crate::raw::define_module_under(self.as_value(), &c_name(name)?)
+        crate::raw::define_module_under(self, &c_name(name)?)
     }
 
     /// The constant `name` = `value`.
     fn const_set(self, ruby: &Ruby, name: &str, value: impl ReprValue) -> Result<(), Error> {
-        crate::raw::const_set(ruby, self.as_value(), &c_name(name)?, value.as_value())
+        crate::raw::const_set(ruby, self, &c_name(name)?, value.as_value())
     }
 
     /// A public instance method.
     fn define_method(self, name: &str, func: Func) -> Result<(), Error> {
-        crate::raw::define_method(self.as_value(), &c_name(name)?, func, Visibility::Public)
+        crate::raw::define_method(self, &c_name(name)?, func, Visibility::Public)
     }
 
     /// A private instance method.
     fn define_private_method(self, name: &str, func: Func) -> Result<(), Error> {
-        crate::raw::define_method(self.as_value(), &c_name(name)?, func, Visibility::Private)
+        crate::raw::define_method(self, &c_name(name)?, func, Visibility::Private)
     }
 
     /// A module function: a private instance method and a singleton method.
     fn define_module_function(self, name: &str, func: Func) -> Result<(), Error> {
-        crate::raw::define_method(
-            self.as_value(),
-            &c_name(name)?,
-            func,
-            Visibility::ModuleFunction,
-        )
+        crate::raw::define_method(self, &c_name(name)?, func, Visibility::ModuleFunction)
     }
 
-    /// The constant `name`, which the extension's own Ruby defines.
+    /// The constant `name`, which the extension's own Ruby defines. Ruby
+    /// code may run: an autoload's `require`, a `const_missing` for a name
+    /// not there - so a call is allowed where it is made (`rake dylint`'s
+    /// `runs_callers_ruby`), with the reason it may run there.
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        expect(
+            runs_callers_ruby,
+            reason = "rb_const_get: this method is, and its callers allow it"
+        )
+    )]
     fn const_get(self, ruby: &Ruby, name: &str) -> Result<Value, Error> {
-        crate::raw::const_get(ruby, self.as_value(), &c_name(name)?)
+        crate::raw::const_get(ruby, self, &c_name(name)?)
     }
 
     /// Whether this module itself holds a constant `name` - an autoload
@@ -111,12 +133,12 @@ pub trait Module: ReprValue {
     /// not have required (`JSON::State`).
     fn const_defined(self, ruby: &Ruby, name: &str) -> Result<bool, Error> {
         let id = crate::rb::Id::intern(ruby, &c_name(name)?)?;
-        crate::raw::const_defined_at(self.as_value(), id)
+        crate::raw::const_defined_at(self, id)
     }
 
     /// Include `module`.
     fn include_module(self, module: RModule) -> Result<(), Error> {
-        crate::raw::include_module(self.as_value(), module.as_value())
+        crate::raw::include_module(self, module)
     }
 }
 
@@ -124,7 +146,7 @@ pub trait Module: ReprValue {
 pub trait Object: ReprValue {
     /// A method on this object alone - a class method, for a class.
     fn define_singleton_method(self, name: &str, func: Func) -> Result<(), Error> {
-        crate::raw::define_method(self.as_value(), &c_name(name)?, func, Visibility::Singleton)
+        crate::raw::define_singleton_method(self.as_value(), &c_name(name)?, func)
     }
 }
 
@@ -154,8 +176,46 @@ impl Object for DataClass {}
 pub(crate) enum Visibility {
     Public,
     Private,
-    Singleton,
     ModuleFunction,
+}
+
+/// A class or a module, whichever a value is: a namespace walked by name
+/// (`abi::check_undefined`), each step checked to be one.
+#[derive(Clone, Copy)]
+pub(crate) enum Namespace {
+    Class(RClass),
+    Module(RModule),
+}
+
+impl Namespace {
+    /// `v` as a class or a module, or `None` for anything else.
+    pub(crate) fn from_value(v: Value) -> Option<Namespace> {
+        RClass::from_value(v)
+            .map(Namespace::Class)
+            .or_else(|| RModule::from_value(v).map(Namespace::Module))
+    }
+}
+
+impl ReprValue for Namespace {
+    #[inline]
+    fn as_value(self) -> Value {
+        match self {
+            Namespace::Class(c) => c.as_value(),
+            Namespace::Module(m) => m.as_value(),
+        }
+    }
+}
+
+impl Module for Namespace {}
+
+mod sealed {
+    /// What makes a [`super::Module`]: the layer's class and module handles
+    /// alone.
+    pub trait Sealed {}
+    impl Sealed for super::RClass {}
+    impl Sealed for super::RModule {}
+    impl Sealed for super::DataClass {}
+    impl Sealed for super::Namespace {}
 }
 
 impl Module for RClass {}

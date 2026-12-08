@@ -136,6 +136,9 @@ fn callers_ruby(
     crate::raw::call_method(ruby, v, c"to_s", &[])?; //~ runs_callers_ruby
     crate::raw::call_public(v, id, &[])?; //~ runs_callers_ruby
     crate::raw::respond_to(v, id)?; //~ runs_callers_ruby
+    crate::raw::const_get(ruby, ruby.class_object(), c"X")?; //~ runs_callers_ruby
+    crate::raw::exception_new(ruby, ruby.exception_runtime_error(), b"x")?; //~ runs_callers_ruby
+    crate::raw::frozen_error_new(ruby, b"x", v)?; //~ runs_callers_ruby
     crate::raw::yield_value(ruby, v)?; //~ runs_callers_ruby
     crate::raw::yield_values(ruby, [v, v])?; //~ runs_callers_ruby
     Ok(())
