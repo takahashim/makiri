@@ -17,14 +17,13 @@
 ROOT = File.expand_path("..", __dir__)
 RUST = File.join(ROOT, "ext/makiri/rust/src")
 # The other crates, each read as if it were a directory under `src/`: their
-# files are keyed `<crate dir>/<path under its src/>` below - the binding
-# layer's `nupur/...` (and its rb-sys crate's `nupur/sys/...`; a copy of a
-# tagged Nupur release, under `vendor/`), the engine's `engine/...`, the
-# fallible allocation's `falloc/...` and the Lexbor reference's `reference/...`.
-CRATE_DIRS = { "nupur" => "vendor/nupur", "nupur/sys" => "vendor/nupur/sys", "engine" => "engine",
-               "falloc" => "falloc", "reference" => "reference" }.freeze
-CRATES = CRATE_DIRS.to_h do |key, dir|
-  [key, File.join(ROOT, "ext/makiri/rust/#{dir}/src")]
+# files are keyed `<crate dir>/<path under its src/>` below - the engine's
+# `engine/...`, the fallible allocation's `falloc/...` and the Lexbor
+# reference's `reference/...`. The binding layer (`vendor/nupur`, a copy of a
+# tagged Nupur release) is not read: its `unsafe` counts are pinned in the
+# Nupur repository, by its own `rake unsafe:boundaries`.
+CRATES = %w[engine falloc reference].to_h do |dir|
+  [dir, File.join(ROOT, "ext/makiri/rust/#{dir}/src")]
 end.freeze
 # Every source file the gates read. `lint_probe.rs` is left out: it is
 # compiled only under `--cfg makiri_lint_probe`, by `rake dylint`, and holds
@@ -56,39 +55,6 @@ UNSAFE_ISLANDS = {
   "engine/no_unwind.rs" => 2,
   "falloc/lib.rs" => 1,
   "init.rs" => 1,
-  "nupur/encoding.rs" => 6,
-  "nupur/gvl.rs" => 9,
-  "nupur/raw/check.rs" => 4,
-  "nupur/raw/data.rs" => 4,
-  "nupur/raw/define.rs" => 21,
-  "nupur/raw/exception.rs" => 5,
-  "nupur/raw/iterate.rs" => 5,
-  "nupur/raw/protect.rs" => 7,
-  "nupur/raw/string.rs" => 14,
-  "nupur/raw/symbol.rs" => 3,
-  "nupur/raw/values.rs" => 21,
-  "nupur/rb/global.rs" => 2,
-  "nupur/rb/method.rs" => 18,
-  "nupur/rb/method/frame.rs" => 2,
-  "nupur/rb/object.rs" => 5,
-  "nupur/rb/value.rs" => 9,
-  "nupur/rb/value/header.rs" => 2,
-  "nupur/rb/value/integer.rs" => 2,
-  "nupur/string/make.rs" => 6,
-  "nupur/string/read.rs" => 6,
-  "nupur/sys/data_type.rs" => 7,
-  "nupur/sys/no_unwind.rs" => 2,
-  "nupur/sys/non_raising.rs" => 62,
-  "nupur/sys/protect.rs" => 26,
-  "nupur/sys/raising.rs" => 27,
-  "nupur/sys/value.rs" => 12,
-  "nupur/typed/callbacks.rs" => 12,
-  "nupur/typed/data_type.rs" => 5,
-  "nupur/typed/embedded.rs" => 2,
-  "nupur/typed/external.rs" => 1,
-  "nupur/typed/hidden.rs" => 3,
-  "nupur/typed/mod.rs" => 3,
-  "nupur/utf8_copy.rs" => 1,
   "reference/lexbor/abi.rs" => 4,
   "reference/lexbor/adapter/arena_bytes.rs" => 14,
   "reference/lexbor/adapter/html/attrs.rs" => 19,
@@ -171,11 +137,6 @@ FORBID_FILES = %w[
   glue/query.rs glue/xml_doc.rs glue/xml_node/css.rs
   glue/xml_node/mod.rs glue/xml_node/mutate.rs glue/xml_node/ns.rs
   glue/xml_node/read.rs glue/xml_node/serialize.rs glue/xpath_context.rs
-  nupur/abi.rs nupur/args.rs nupur/build.rs
-  nupur/cname.rs nupur/describe.rs nupur/hash.rs
-  nupur/msg.rs nupur/rb/call.rs nupur/rb/class.rs
-  nupur/rb/convert.rs nupur/rb/error.rs nupur/rb/kept.rs
-  nupur/stack.rs nupur/sys/int.rs nupur/table.rs
   reference/gvl.rs reference/lexbor/contains_guard.rs
 ].freeze
 

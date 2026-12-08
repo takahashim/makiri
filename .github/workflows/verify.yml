@@ -9,13 +9,11 @@ on:
       # The engine alone, with no feature: a change to the extension or the
       # Lexbor reference cannot change these outcomes. Every engine module
       # stays in, since the proofs reach its shared modules (limits, text,
-      # ...), and so does falloc, which it allocates through. Two files of the
-      # copy of nupur are checked here as well: Miri runs `utf8_copy` inside
-      # falloc's test build, and `rake verus:sync` holds `copy_small` in
-      # `string/make.rs` to the Verus proofs.
+      # ...), and so does falloc, which it allocates through. One file of the
+      # copy of nupur is checked here as well: `rake verus:sync` holds
+      # `copy_small` in `string/make.rs` to the Verus proofs.
       - "ext/makiri/rust/engine/**"
       - "ext/makiri/rust/falloc/**"
-      - "ext/makiri/rust/vendor/nupur/src/utf8_copy.rs"
       - "ext/makiri/rust/vendor/nupur/src/string/make.rs"
       - "ext/makiri/rust/verus/**"
       - "ext/makiri/rust/Cargo.toml"
@@ -63,12 +61,12 @@ jobs:
       - name: Run the exhaustive tests
         run: bundle exec rake rust:exhaustive
 
-  # Miri over the Ruby-free code that holds `unsafe` - the `falloc` crate,
-  # with `nupur::utf8_copy` included in its test build: their tests run on
-  # Miri's interpreter, which reports undefined behaviour - an out-of-bounds
-  # or dangling access, a misaligned or provenance-less pointer - that a test
-  # on hardware passes over. The engine forbids `unsafe`, and nupur's
-  # Ruby-facing `unsafe` needs a Ruby.
+  # Miri over the Ruby-free code that holds `unsafe` - the `falloc` crate: its
+  # tests run on Miri's interpreter, which reports undefined behaviour - an
+  # out-of-bounds or dangling access, a misaligned or provenance-less pointer
+  # - that a test on hardware passes over. The engine forbids `unsafe`; the
+  # binding layer's Ruby-free `unsafe` (`utf8_copy`) is under Miri in the Nupur
+  # repository, and its Ruby-facing `unsafe` needs a Ruby.
   miri:
     name: Miri (Ruby-free unsafe)
     runs-on: ubuntu-24.04

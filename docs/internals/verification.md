@@ -63,15 +63,14 @@ gems are published per platform, so most users never compile.
 
 ## Tests
 
-- `rake rust:test` runs the tests of the engine (bare and as shipped), falloc,
-  Nupur and the Lexbor reference, and the fuzz-crate check.
+- `rake rust:test` runs the tests of the engine (bare and as shipped), falloc
+  and the Lexbor reference, and the fuzz-crate check.
 - Nupur's own tests are the Nupur repository's: its Rust tests, and
   `rake nupur:spec`, which runs its test extension (a cdylib over the layer
   and nothing of Makiri's) and the specs beside it - trampolines, panics,
   exits, slots under GC, checked String reads, arguments. Makiri holds its
   copy to the tagged release (`rake nupur:check`, which `rake dylint` runs
-  first; `rake nupur:upstream` against a checkout) and runs the layer's
-  Rust tests in `rake rust:test`.
+  first; `rake nupur:upstream` against a checkout).
 
 ## Lints and dependency checks
 
@@ -234,10 +233,9 @@ normal build.
 
 ### `rake miri`
 
-`rake miri` runs the tests of the Ruby-free unsafe code - the falloc crate,
-with Nupur's `utf8_copy`, from the vendored copy - under Miri with strict provenance (nightly + miri;
-CI: `verify.yml`). `utf8_copy` is Nupur's and std-only; falloc's test build
-includes it through `#[path]`.
+`rake miri` runs the tests of the Ruby-free unsafe code - the falloc crate -
+under Miri with strict provenance (nightly + miri; CI: `verify.yml`). Nupur's
+std-only `utf8_copy` is under Miri in the Nupur repository.
 
 ### `rake verus`
 
@@ -270,7 +268,7 @@ Each compile-fail doctest names the error it must fail with
 (`compile_fail,E0451`), so that a snippet failing for another reason - a
 typo, a private name - does not pass. Only nightly's rustdoc checks that
 code; stable's passes any failure. `rake rust:compile_fail` runs the
-workspace's doctests on nightly (CI: the sanitizer job, which has nightly
+engine's and falloc's doctests on nightly (Nupur's are the Nupur repository's) (CI: the sanitizer job, which has nightly
 already). The Lexbor reference's one (`reference/src/gvl.rs`) is not run
 there.
 

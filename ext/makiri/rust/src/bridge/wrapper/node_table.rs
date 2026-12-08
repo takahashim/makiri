@@ -98,7 +98,8 @@ fn table_and_key(
     if doc.data().stamp() != stamp {
         return Ok(None);
     }
-    let table = crate::nupur::table::IntTable::from_value(doc.root::<0>())
+    let table = doc
+        .table::<0>()
         .ok_or_else(|| internal_error("a Document without its node table"))?;
     Ok(Some((table, index)))
 }

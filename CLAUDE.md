@@ -39,9 +39,11 @@ When a rule here changes, change its reasoning there in the same commit.
   there, tagged, and brought in with `rake nupur:vendor` (`NUPUR=<checkout>`)
   plus the new `rev` in `ext/makiri/rust/Cargo.toml`'s dylint metadata;
   `rake nupur:check` (which `rake dylint` runs) refuses an edited copy. The
-  copy's own tests, specs, proofs and lint self-test run in that repository;
-  here its `unsafe` counts (`unsafe:boundaries`), unwind-freedom
-  (`no_unwind`) and allocation failures (`oom`) are still held. Makiri's
+  copy's own tests, specs, proofs, lint self-test, `unsafe` counts, Miri and
+  compile-fail doctests run in that repository; here its unwind-freedom as
+  Makiri's extension links it (`no_unwind`: the `method!` trampolines are
+  Makiri's own instantiations) and its allocation failures (`oom`) are still
+  held. Makiri's
   copy of `rakelib/nupur.rake` differs from the template in one place (where
   the copy sits, as the workspace needs it below its root).
 - **One language: Rust, and no C ships.** The cargo workspace at
@@ -193,7 +195,7 @@ bundle exec rake compile           # the crate alone - the extension links no Le
 bundle exec rake lexbor            # the reference Lexbor (cmake); lint, rust:test,
                                    # conformance:parser and the diff fuzzers need it
 bundle exec rake spec
-bundle exec rake rust:test         # engine (bare and as shipped), falloc, nupur, reference
+bundle exec rake rust:test         # engine (bare and as shipped), falloc, reference
 bundle exec rake nupur:check       # the copy of Nupur is the tagged release's, unedited
 bundle exec rake lint              # clippy -D warnings over every crate and config + fmt
 bundle exec rake dylint            # the crate's own lints (nupur_lints from Nupur's repo, makiri_lints in lints/) + self-test
@@ -209,7 +211,7 @@ bundle exec rake fuzz:libfuzzer    # cargo-fuzz harnesses (TARGETS=, FUZZ_TIME=)
 bundle exec rake invariants        # randomized property checks (spec/invariants/)
 bundle exec rake leaks             # macOS leak gate (Linux: spec:valgrind, nightly)
 bundle exec rake deny              # cargo-deny over the extension's dependencies
-bundle exec rake miri              # falloc + the copy's utf8_copy under Miri
+bundle exec rake miri              # falloc under Miri
 bundle exec rake verus             # Verus proofs (verus/), `verus:sync` checks the copies
 bundle exec rake rust:exhaustive   # tests that run every input (decode1 vs from_utf8), release
 bundle exec rake bench             # perf vs Nokogiri (runs outside bundle)

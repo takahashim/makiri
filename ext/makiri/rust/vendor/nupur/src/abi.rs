@@ -58,7 +58,7 @@ pub fn check_running_api(name: &str, rebuild: &str) -> Result<(), crate::rb::Err
     ))
 }
 
-/// `Err(LoadError)` when the constant `path` names (`["Makiri", "Node"]`,
+/// `Err(LoadError)` when the constant `path` names (`["MyExt", "Node"]`,
 /// read from `Object`) is already defined - an autoload counting, and
 /// nothing loaded: the extension's classes are there before its `Init_` has
 /// made them. An outer name that is an autoload not yet loaded holds

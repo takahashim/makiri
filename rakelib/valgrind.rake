@@ -19,7 +19,7 @@
 # frame last owned that stack - often one of ours. Which words are stale
 # shifts with the build's stack layout, so the suppressions (~45 entries)
 # grew with every runner image and never stayed whole. Safe Rust cannot read
-# uninitialised memory; `falloc`'s and `utf8_copy`'s `unsafe` runs under Miri;
+# uninitialised memory; `falloc`'s `unsafe` runs under Miri (and `utf8_copy`'s, in the Nupur repository);
 # and nupur's reads are of memory Ruby initialised. What is given up is an
 # uninitialised read in nupur's own `unsafe`.
 #

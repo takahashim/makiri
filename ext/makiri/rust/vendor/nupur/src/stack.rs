@@ -10,9 +10,9 @@ use crate::rb::Ruby;
 /// an engine that knows nothing of Ruby to ask from its recursion counters.
 ///
 /// Handed out only for a token. The function reads the calling thread's own
-/// stack bounds, so it may be asked from a GVL-released body too (Makiri's
-/// XML parse asks it from its DTD content-model check); a thread Ruby does
-/// not run answers "room left".
+/// stack bounds, so it may be asked from a GVL-released body too (a parse
+/// run without the GVL, say); a thread Ruby does not run answers "room
+/// left".
 pub fn stack_probe(_: &Ruby) -> fn() -> bool {
     stack_low
 }

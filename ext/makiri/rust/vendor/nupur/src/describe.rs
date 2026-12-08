@@ -165,11 +165,22 @@ impl core::fmt::Display for ExceptionText<'_> {
         };
         let head = Head::of(r);
         let bytes = head.bytes();
-        let n = bytes
-            .iter()
-            .position(|&b| b == 0)
-            .unwrap_or(bytes.len())
-            .min(EXCEPTION_MESSAGE_MAX);
-        Lossy(bytes.get(..n).unwrap_or_default()).fmt(f)
+        /* Up to the first NUL, which ends the message as C reads it; past
+         * the limit, cut at a character boundary and marked, as a cut
+         * String is - a cut inside a character would read as U+FFFD. */
+        let text = bytes
+            .get(..bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len()))
+            .unwrap_or_default();
+        if text.len() > EXCEPTION_MESSAGE_MAX {
+            let n = floor_char_boundary(text, EXCEPTION_MESSAGE_MAX);
+            Lossy(text.get(..n).unwrap_or_default()).fmt(f)?;
+            return f.write_str("...");
+        }
+        Lossy(text).fmt(f)?;
+        /* The String went on past what was copied, with no NUL before. */
+        if text.len() == bytes.len() {
+            head.mark_cut(f)?;
+        }
+        Ok(())
     }
 }

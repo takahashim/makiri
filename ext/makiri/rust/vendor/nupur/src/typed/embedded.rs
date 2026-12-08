@@ -21,41 +21,31 @@ use crate::rb::{Error, Value};
 pub struct EmbeddedType<T: Payload + Copy, const N: usize = 0>(TypedType<T, N>);
 
 impl<T: Payload + Copy, const N: usize> EmbeddedType<T, N> {
-    /// An embedded type deriving from `parent` (`None` for a base type),
-    /// shareable or not, its envelope held to what an object's slot takes.
+    /// An embedded type deriving from `parent` (`None` for a base type), its
+    /// envelope held to what an object's slot takes.
     const fn with_flags(
         name: &'static CStr,
         parent: Option<&'static DataType>,
-        shareable: bool,
     ) -> EmbeddedType<T, N> {
         const { assert!(core::mem::size_of::<Envelope<T, N>>() <= EMBED_MAX) };
         const { assert!(core::mem::align_of::<Envelope<T, N>>() <= EMBED_ALIGN) };
-        EmbeddedType(TypedType::with_flags(name, parent, true, shareable))
+        EmbeddedType(TypedType::with_flags(name, parent, true))
     }
 
     /// A base type.
     pub const fn base(name: &'static CStr) -> EmbeddedType<T, N> {
-        Self::with_flags(name, None, false)
-    }
-
-    /// A base type whose objects are shared between Ractors, as
-    /// [`TypedType::shareable`]'s are.
-    pub const fn shareable(name: &'static CStr) -> EmbeddedType<T, N>
-    where
-        T: Sync,
-    {
-        Self::with_flags(name, None, true)
+        Self::with_flags(name, None)
     }
 
     /// A type deriving from `parent`, which holds the same payload and
-    /// slots, shareable when `parent`'s objects are.
+    /// slots.
     ///
     /// `parent` is `'static`, as [`TypedType::derived`]'s.
     pub const fn derived(
         name: &'static CStr,
         parent: &'static EmbeddedType<T, N>,
     ) -> EmbeddedType<T, N> {
-        Self::with_flags(name, Some(&parent.0.raw), parent.0.shareable)
+        Self::with_flags(name, Some(&parent.0.raw))
     }
 
     /// Whether `v` is an object of this type or one deriving from it. Never
@@ -81,8 +71,10 @@ impl<T: Payload + Copy, const N: usize> EmbeddedType<T, N> {
 
     /// [`TypedType::wrap`], as a bare `Value`: an embedded payload is never
     /// borrowed (only [`read`](Self::read)'s copy), so there is nothing for
-    /// a [`Typed`](super::Typed) to hold.
-    pub fn wrap<R: Root>(
+    /// a [`Typed`](super::Typed) to hold. Its slots keep Ruby values only -
+    /// no hidden [`IntTable`](crate::table::IntTable) - since
+    /// [`read`](Self::read) hands every slot out as a `Value`.
+    pub fn wrap<R: Root + crate::rb::ReprValue>(
         &'static self,
         ruby: &crate::rb::Ruby,
         birth: Birth<T, R, N>,

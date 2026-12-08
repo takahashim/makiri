@@ -31,8 +31,8 @@ use core::ffi::c_void;
 /// `rb_thread_call_without_gvl` checks for pending interrupts before and after
 /// the body and RAISES there - a longjmp over this frame and its callers, which
 /// skips their destructors: whatever the body made and its callers own leaked
-/// on every `Timeout`/`Thread#raise` that landed meanwhile (in Makiri, 30
-/// interrupted 5 MB parses grew the process by ~900 MB). The `2` variant never
+/// on every `Timeout`/`Thread#raise` that landed meanwhile (30 interrupted
+/// 5 MB parses once grew a process by ~900 MB). The `2` variant never
 /// raises: an interrupt pending at the start makes it return without running
 /// the body, and it does not check afterwards. So:
 ///
@@ -79,11 +79,16 @@ impl Cancel {
 ///
 /// Once the body has returned, a request that came is delivered here, as
 /// [`without_gvl`] delivers one that came first: the exception is the
-/// `Err`. Should delivering it raise nothing (a trap handler that
-/// returned), the body's own answer is returned.
-pub fn without_gvl_cancellable<F: FnOnce(&Cancel) -> R + Send, R>(
+/// `Err`. Ruby asks for the thread back for more than a stop, though - a
+/// `Thread#wakeup`, a `Thread#raise` that `Thread.handle_interrupt` holds
+/// back, a trap handler that returns - and then delivering raises nothing.
+/// The body's "stopped" answer is no answer, so the body is run AGAIN, from
+/// the start: it is `FnMut`, and must be one that can be cut short and run
+/// afresh (a parse of a copied source, say). A body that was not asked to
+/// stop is run once.
+pub fn without_gvl_cancellable<F: FnMut(&Cancel) -> R + Send, R>(
     ruby: &crate::rb::Ruby,
-    f: F,
+    mut f: F,
 ) -> Result<R, crate::rb::Error> {
     unsafe extern "C" fn unblock(p: *mut c_void) {
         crate::no_unwind::must_not_unwind::<crate::no_unwind::GvlUnblock, _>(|| {
@@ -93,15 +98,20 @@ pub fn without_gvl_cancellable<F: FnOnce(&Cancel) -> R + Send, R>(
             cancel.0.store(true, core::sync::atomic::Ordering::Relaxed);
         });
     }
-    let cancel = Cancel(core::sync::atomic::AtomicBool::new(false));
-    let data = &cancel as *const Cancel as *mut c_void;
-    // SAFETY: `unblock` only stores to the atomic behind `data`, the `Cancel`
-    // on this frame, which lives past the call; it runs nothing else.
-    let out = unsafe { release(ruby, || f(&cancel), Some(unblock), data) }?;
-    if cancel.requested() {
+    loop {
+        let cancel = Cancel(core::sync::atomic::AtomicBool::new(false));
+        let data = &cancel as *const Cancel as *mut c_void;
+        // SAFETY: `unblock` only stores to the atomic behind `data`, the
+        // `Cancel` on this frame, which lives past the call; it runs nothing
+        // else.
+        let out = unsafe { release(ruby, || f(&cancel), Some(unblock), data) }?;
+        if !cancel.requested() {
+            return Ok(out);
+        }
         crate::raw::thread_check_ints(ruby)?;
+        /* Asked to stop, and nothing to deliver: the answer may be the
+         * body's "stopped", so it is dropped and the body run again. */
     }
-    Ok(out)
 }
 
 /// [`without_gvl`] with `ubf` as the unblock function, given `ubf_data`.

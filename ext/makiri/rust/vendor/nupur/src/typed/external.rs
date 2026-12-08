@@ -47,29 +47,24 @@ impl External {
 
     /// Record `to(then)` in place of `then` and report the difference.
     ///
-    /// A shareable payload is reached from several Ractors at once, each
-    /// holding its own lock and not a process-wide one, so the figure is
-    /// swapped by compare-and-exchange: the delta reported is always from
-    /// the figure it replaced, and two reports never count one change twice.
+    /// A plain load and store: a wrapped object never leaves its Ractor, and
+    /// a report takes that Ractor's GVL (`&Ruby`), so no two run at once.
+    /// The figure is atomic only so that a payload holding it stays `Sync`,
+    /// for a GVL-released body to borrow.
     fn move_to(&self, ruby: &crate::rb::Ruby, to: impl Fn(usize) -> usize) {
         use core::sync::atomic::Ordering::Relaxed;
-        let mut then = self.0.load(Relaxed);
-        let delta = loop {
-            let bytes = to(then);
-            let delta = if bytes >= then {
-                nupur_sys::ssize_t::try_from(bytes - then)
-            } else {
-                nupur_sys::ssize_t::try_from(then - bytes).map(|d| -d)
-            };
-            let Ok(delta) = delta else { return };
-            if delta == 0 {
-                return;
-            }
-            match self.0.compare_exchange_weak(then, bytes, Relaxed, Relaxed) {
-                Ok(_) => break delta,
-                Err(now) => then = now,
-            }
+        let then = self.0.load(Relaxed);
+        let bytes = to(then);
+        let delta = if bytes >= then {
+            nupur_sys::ssize_t::try_from(bytes - then)
+        } else {
+            nupur_sys::ssize_t::try_from(then - bytes).map(|d| -d)
         };
+        let Ok(delta) = delta else { return };
+        if delta == 0 {
+            return;
+        }
+        self.0.store(bytes, Relaxed);
         // SAFETY: a plain counter adjustment, with the GVL held (`&Ruby`).
         unsafe { nupur_sys::non_raising::rb_gc_adjust_memory_usage(ruby.sys(), delta) };
     }

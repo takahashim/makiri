@@ -207,8 +207,9 @@ An object whose data is not complete when it is made is made by
 
 A hidden object has no class, and Ruby code given one would crash on it, so
 none is handed out before step 4. A Document's node table is a
-`table::IntTable`, made hidden and never shown. There is no bare `hide` /
-`reveal`.
+`table::IntTable`, made hidden and never shown: its slot is read with
+`Typed::table`, and `Typed::root` refuses it, so no Ruby code is handed the
+classless Hash. There is no bare `hide` / `reveal`.
 
 ### Handles
 
