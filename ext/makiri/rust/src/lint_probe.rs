@@ -17,7 +17,7 @@ use crate::bridge::typed::Payload;
 
 struct Kept {
     values: Vec<(Value, u32)>, //~ ruby_value_on_heap
-    marked: Opaque<Value>,
+    marked: Opaque<crate::bridge::rb::RClass>,
     borrowed: &'static [Value],
 }
 
@@ -25,7 +25,9 @@ struct Data {
     value: Value, //~ ruby_value_on_heap
 }
 
-impl Payload for Data {}
+impl Payload for Data {
+    type Access = crate::bridge::typed::Shared;
+}
 
 type Strings = Vec<RString>;
 
@@ -127,6 +129,20 @@ fn callers_ruby(ruby: &crate::bridge::rb::Ruby, m: crate::bridge::rb::RModule) {
     }
 }
 
+/// Makiri's own guards, named in `dylint.toml`'s `guard_types`: each held
+/// across a call that runs the caller's Ruby is reported, and neither once
+/// it is dropped.
+#[rustfmt::skip] // keeps each marker on the line reported
+fn guards(ruby: &crate::bridge::rb::Ruby, doc: &crate::bridge::wrapper::DocHandle, cell: &crate::doc_cell::DocCell<u32>) {
+    let Ok(read) = cell.read() else { return };
+    let _ = crate::bridge::rb::method::yield_value(ruby, ruby.qnil()); //~ discarded_ruby_error runs_callers_ruby guard_across_ruby
+    drop(read);
+    let Ok(html) = crate::bridge::wrapper::html_read(doc) else { return }; //~ discarded_ruby_error
+    let _ = crate::bridge::rb::method::yield_value(ruby, ruby.qnil()); //~ discarded_ruby_error runs_callers_ruby guard_across_ruby
+    drop(html);
+    let _ = crate::bridge::rb::method::yield_value(ruby, ruby.qnil()); //~ discarded_ruby_error runs_callers_ruby
+}
+
 /// Stands in for a `bridge/` module: the bridge-scoped lints treat
 /// `lint_probe::bridge` as one (and not as a home of raw `VALUE`s).
 #[rustfmt::skip] // keeps each marker on the line reported
@@ -146,7 +162,7 @@ mod bridge {
     }
 
     fn surface(m: crate::bridge::rb::RModule, f: crate::bridge::rb::method::Func) {
-        let _ = crate::bridge::rb::Module::define_method(m, "x", f); //~ discarded_ruby_error ruby_surface_in_bridge
+        let _ = crate::bridge::rb::Module::define_method(m, "x", f); //~ discarded_ruby_error ruby_surface_in_bridge runs_callers_ruby
     }
 
     fn splits_arguments() -> crate::bridge::args::Kwargs {

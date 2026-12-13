@@ -199,7 +199,7 @@ pub fn last_element_child(ruby: &Ruby, this: XmlSelf) -> Result<Option<Value>, E
     this.read()?.wrap(ruby, child_index::last_element_child)
 }
 
-pub fn get_document(this: XmlSelf) -> Result<Value, Error> {
+pub fn get_document(_: &Ruby, this: XmlSelf) -> Result<Value, Error> {
     Ok(this.document())
 }
 

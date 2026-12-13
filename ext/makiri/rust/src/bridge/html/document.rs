@@ -139,7 +139,7 @@ pub fn new_empty_document(
 )]
 pub fn document_root(ruby: &Ruby, rb_doc: Value) -> Result<Option<Value>, Error> {
     let root = {
-        let doc = doc_known(rb_doc);
+        let doc = doc_known(rb_doc)?;
         let read = html_read(&doc)?;
         read.doc().as_node().document_root().map(RawNode::from)
     };
@@ -149,7 +149,7 @@ pub fn document_root(ruby: &Ruby, rb_doc: Value) -> Result<Option<Value>, Error>
 
 /// `Document#title`: the document `<title>`, or `""`.
 pub fn document_title(ruby: &Ruby, rb_doc: Value) -> Result<RString, Error> {
-    let doc = doc_known(rb_doc);
+    let doc = doc_known(rb_doc)?;
     let read = html_read(&doc)?;
     let title = read.doc().title();
     let bytes = title.as_deref().unwrap_or(&[]);
@@ -165,7 +165,7 @@ pub fn document_encoding(rb_doc: Value) -> Result<&'static str, Error> {
 /// `Document#quirks_mode`, as an Integer matching Lexbor (and Gumbo/Nokogiri):
 /// 0 no-quirks, 1 quirks, 2 limited-quirks. Set by the parser from the doctype.
 pub fn document_quirks_mode(ruby: &Ruby, rb_doc: Value) -> Result<Value, Error> {
-    let mode = html_read(&doc_known(rb_doc))?.doc().compat_mode();
+    let mode = html_read(&doc_known(rb_doc)?)?.doc().compat_mode();
     crate::bridge::build::int(ruby, mode).map(|i| i.as_value())
 }
 
@@ -194,7 +194,7 @@ pub fn import_node(ruby: &Ruby, rb_self: Value, node_v: Value, deep: bool) -> Re
     if node_repr(node_v) == NodeRepr::Xml {
         let (src, xml_doc) = crate::bridge::xml::xml_node_ref(ruby, node_v)?;
         let imp = {
-            let source = doc_known(xml_doc);
+            let source = doc_known(xml_doc)?;
             let xdoc = xml_read(&source)?;
             new_node(ruby, &rb_self, |d| {
                 d.import_xml(&xdoc, src, deep).map(Detached::raw)

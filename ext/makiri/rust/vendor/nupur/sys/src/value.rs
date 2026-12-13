@@ -9,12 +9,26 @@
 //! way, where Ruby calls in (a method's trampoline, `Init_`, a GC callback),
 //! and a value or the protection lends one ([`Value::ruby`],
 //! [`crate::protect::Protected::ruby`]) for as long as it is borrowed.
+//!
+//! With them, what keeps a value where the GC finds it: the form one takes
+//! in an object's slot (`Root`), and the hold on one a local no longer
+//! names ([`keep_alive`]).
 
 #![allow(unsafe_code)]
 
 use core::marker::PhantomData;
 
 use rb_sys::VALUE;
+
+/* Ruby's special constants, as the words C hands out and compares: cast
+ * here once, for every call and comparison of the crate's. */
+pub(crate) const QNIL: VALUE = rb_sys::Qnil as VALUE;
+pub(crate) const QTRUE: VALUE = rb_sys::Qtrue as VALUE;
+pub(crate) const QFALSE: VALUE = rb_sys::Qfalse as VALUE;
+pub(crate) const QUNDEF: VALUE = rb_sys::Qundef as VALUE;
+
+/* `Id` is a kind (a fact that never changes), `crate::kind`'s; reached here as before. */
+pub use crate::kind::Id;
 
 /// A live Ruby value, of any kind: on a Ruby thread holding the GVL, and
 /// kept where the GC finds it (a Rust local, which the stack scan sees) for
@@ -37,7 +51,9 @@ impl Value {
     /// # Safety
     ///
     /// `v` is a live Ruby value, on a Ruby thread holding the GVL, kept where
-    /// the GC finds it for as long as the `Value` is used.
+    /// the GC finds it for as long as the `Value` is used. It is not
+    /// `Qundef`, the C API's "no value": no safe code can make one, and the
+    /// safe wrappers over C (`CLASS_OF` and the like) rely on it.
     #[inline(always)]
     pub(crate) const unsafe fn from_raw(v: VALUE) -> Value {
         Value(v, PhantomData)
@@ -56,22 +72,25 @@ impl Value {
         self.0 == other.0
     }
 
+    /// A hash of which object (or immediate) this is - its word, mixed - for
+    /// a cache keyed by identity, as `is` compares. The same for the same
+    /// object while it does not move: a value the GC's stack scan sees is
+    /// pinned, so a cache holding its keys on the stack keeps them right.
+    #[inline(always)]
+    pub fn identity_hash(self) -> u64 {
+        crate::int::wide(crate::int::word(self.0)).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    }
+
     /// `nil`?
     #[inline(always)]
     pub fn is_nil(self) -> bool {
-        self.0 == rb_sys::Qnil as VALUE
-    }
-
-    /// `Qundef`?
-    #[inline(always)]
-    pub fn is_undef(self) -> bool {
-        self.0 == rb_sys::Qundef as VALUE
+        self.0 == QNIL
     }
 
     /// `true`?
     #[inline(always)]
     pub fn is_true(self) -> bool {
-        self.0 == rb_sys::Qtrue as VALUE
+        self.0 == QTRUE
     }
 
     /// The GVL's token this value proves, for a read that takes no value
@@ -84,8 +103,9 @@ impl Value {
 
 /// The GVL, held: a Ruby thread, between Ruby's call in and its return.
 ///
-/// A zero-sized token, neither `Send` nor `Sync`, made only by
-/// [`Ruby::assume_gvl`] outside this crate:
+/// A zero-sized token, neither `Send` nor `Sync`, made from nothing only
+/// where Ruby calls in (`crate::entry`), and lent by a value or the
+/// protection; never outside this crate:
 ///
 /// ```compile_fail,E0603
 /// let made = nupur_sys::value::Ruby(core::marker::PhantomData);
@@ -103,61 +123,54 @@ impl Ruby {
     ///
     /// On a Ruby thread holding the GVL, for as long as the token is used.
     #[inline(always)]
-    pub unsafe fn assume_gvl() -> Ruby {
+    pub(crate) unsafe fn assume_gvl() -> Ruby {
         Ruby(PhantomData)
     }
 
     /// `nil`.
     #[inline(always)]
     pub fn qnil(&self) -> Value {
-        // SAFETY: an immediate, and the token is the GVL.
-        unsafe { Value::from_raw(rb_sys::Qnil as VALUE) }
+        /* An immediate, which no GC frees or moves: a value anywhere. */
+        Value(QNIL, PhantomData)
     }
 
     /// `true`.
     #[inline(always)]
     pub fn qtrue(&self) -> Value {
-        // SAFETY: as `qnil`.
-        unsafe { Value::from_raw(rb_sys::Qtrue as VALUE) }
+        /* As `qnil`. */
+        Value(QTRUE, PhantomData)
     }
 
     /// `false`.
     #[inline(always)]
     pub fn qfalse(&self) -> Value {
-        // SAFETY: as `qnil`.
-        unsafe { Value::from_raw(rb_sys::Qfalse as VALUE) }
-    }
-
-    /// `Qundef`, the C API's "no value" - never a Ruby object, and never
-    /// handed to Ruby code; a lookup's default, compared with
-    /// [`Value::is_undef`].
-    #[inline(always)]
-    pub fn qundef(&self) -> Value {
-        // SAFETY: as `qnil`.
-        unsafe { Value::from_raw(rb_sys::Qundef as VALUE) }
+        /* As `qnil`. */
+        Value(QFALSE, PhantomData)
     }
 
     /// The Fixnum `n` is (`LONG2FIX`), or `None` past a Fixnum's range
     /// (`int::fixnum`, crate-private).
     #[inline(always)]
-    pub fn fixnum(&self, n: i64) -> Option<Value> {
-        // SAFETY: an immediate, built from its bits.
-        crate::int::fixnum(n).map(|v| unsafe { Value::from_raw(v) })
+    pub fn fixnum(&self, n: i64) -> Option<crate::kind::Int> {
+        // SAFETY: an immediate Integer, built from its bits (as Verus
+        // proves `int::fixnum`'s); its kind is checked all the same.
+        crate::int::fixnum(n).and_then(|v| crate::kind::Int::new(unsafe { Value::from_raw(v) }))
     }
 
     /// [`Ruby::fixnum`] for an unsigned value.
     #[inline(always)]
-    pub fn posfixnum(&self, n: u64) -> Option<Value> {
+    pub fn posfixnum(&self, n: u64) -> Option<crate::kind::Int> {
         // SAFETY: as `fixnum`.
-        crate::int::posfixnum(n).map(|v| unsafe { Value::from_raw(v) })
+        crate::int::posfixnum(n).and_then(|v| crate::kind::Int::new(unsafe { Value::from_raw(v) }))
     }
 
     /// The flonum `f` is, or `None` where Ruby would make a heap Float
     /// (`int::flonum`, crate-private).
     #[inline(always)]
-    pub fn flonum(&self, f: f64) -> Option<Value> {
-        // SAFETY: an immediate, built from its bits as Ruby builds it.
-        crate::int::flonum(f).map(|v| unsafe { Value::from_raw(v) })
+    pub fn flonum(&self, f: f64) -> Option<crate::kind::Flo> {
+        // SAFETY: an immediate Float, built from its bits as Ruby builds
+        // it; its kind is checked all the same.
+        crate::int::flonum(f).and_then(|v| crate::kind::Flo::new(unsafe { Value::from_raw(v) }))
     }
 
     /// The token, lent for the protection's borrow (`Protected::ruby`).
@@ -169,38 +182,80 @@ impl Ruby {
 
 /// A Ruby value kept in a TypedData object's slot: on the heap, where the
 /// stack scan does not see it and the object's mark callback marks it
-/// ([`crate::non_raising::gc_mark_in_dmark`]). The one form in which a value may
+/// (`crate::typed`'s). The one form in which a value may
 /// live outside a Rust local.
 ///
 /// `repr(transparent)`, and `!Send`, as a value is. Made from a value, which
 /// is safe - it is a value's bits, kept - and read back as one only under a
 /// contract, since a slot read where its object is gone is a stale word.
-#[derive(Clone, Copy)]
 #[repr(transparent)]
-pub struct Root(VALUE, PhantomData<*mut ()>);
+pub(crate) struct Root<K: Kept = Value>(VALUE, PhantomData<(*mut (), K)>);
 
-impl Root {
+impl<K: Kept> Clone for Root<K> {
+    #[inline(always)]
+    fn clone(&self) -> Root<K> {
+        *self
+    }
+}
+impl<K: Kept> Copy for Root<K> {}
+
+impl<K: Kept> Root<K> {
     /// `v`, to be kept in a slot.
     #[inline(always)]
-    pub fn of(v: Value) -> Root {
-        Root(v.0, PhantomData)
+    pub(crate) fn of(v: K) -> Root<K> {
+        Root(v.word(), PhantomData)
     }
 
-    /// The value this slot keeps.
+    /// The value this slot keeps, as the kind it was kept as.
     ///
     /// # Safety
     ///
     /// The slot is one of a live object's, which its mark callback marks, read
     /// on a Ruby thread holding the GVL.
     #[inline(always)]
-    pub unsafe fn value(self) -> Value {
-        Value(self.0, PhantomData)
+    pub(crate) unsafe fn value(self) -> K {
+        // SAFETY: the word was a `K` when kept (`of`), and a type never
+        // changes; that it is live is the caller's.
+        unsafe { K::of_word(self.0) }
+    }
+
+    /// The slot as a plain value's, for the mark.
+    #[inline(always)]
+    pub(crate) fn erase(self) -> Root {
+        Root(self.0, PhantomData)
     }
 
     /// The word, for the mark.
     #[inline(always)]
     pub(crate) fn as_raw(self) -> VALUE {
         self.0
+    }
+}
+
+/// What a [`Root`] keeps: a value, or a kind of one, which it is read back
+/// as. Sealed: only `nupur_sys`'s kinds are.
+pub(crate) trait Kept: Copy + kept::Sealed {
+    #[doc(hidden)]
+    fn word(self) -> VALUE;
+    #[doc(hidden)]
+    /// # Safety
+    /// `w` is a word `word` gave.
+    unsafe fn of_word(w: VALUE) -> Self;
+}
+
+pub(crate) mod kept {
+    pub trait Sealed {}
+    impl Sealed for super::Value {}
+}
+
+impl Kept for Value {
+    #[inline(always)]
+    fn word(self) -> VALUE {
+        self.0
+    }
+    #[inline(always)]
+    unsafe fn of_word(w: VALUE) -> Value {
+        Value(w, PhantomData)
     }
 }
 

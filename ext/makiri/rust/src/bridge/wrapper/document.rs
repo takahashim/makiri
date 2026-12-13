@@ -12,7 +12,7 @@ use crate::bridge::ruby::{internal_error, makiri_error};
 
 use super::*;
 use crate::bridge::dom::{Body, Conflict, HtmlRead, HtmlWrite, XmlRead, XmlWrite};
-use crate::bridge::typed::{Birth, Payload, TypedType};
+use crate::bridge::typed::{Birth, Payload, Shared, TypedType};
 use crate::child_index::ChildPositionMemo;
 use crate::html_dom::post_parse::HtmlParsed;
 use crate::token::Kind;
@@ -23,7 +23,7 @@ use crate::xml::model::Document as XmlDoc;
  * ------------------------------------------------------------------ */
 
 /// A Document's edit bookkeeping: the versions readers key their caches by.
-/// Only [`record_edit`] writes them.
+/// Only [`record_edit_in`] writes them.
 #[derive(Clone, Copy, Default)]
 pub(super) struct EditState {
     /// `Document#tree_version`: the child-list edits ([`EditKind::ChildList`]).
@@ -64,10 +64,10 @@ pub struct DocData {
      * read by `node_table`). */
     /// The edit versions ([`EditState`]).
     pub(super) edits: Cell<EditState>,
-    /// What the GC has been told about the content, which lives outside
-    /// Ruby's allocator ([`account_document`]): the free callback takes back
-    /// exactly that, and [`account_growth`] compares against it.
-    pub(super) external: crate::bridge::typed::External,
+    /* What the GC has been told about the content, which lives outside
+     * Ruby's allocator, is not here: it is the object's own `External`
+     * (`Typed::external`), which `nupur` keeps beside the data and gives
+     * back when the Document is freed ([`account_document`]). */
     /// An HTML document's pool chunk count when the content was last
     /// measured: what [`account_growth`] compares against, since the byte
     /// count itself costs a walk of every chunk.
@@ -100,8 +100,9 @@ impl DocData {
     /// and report it again ([`account_growth`]): by an eighth, and at least
     /// [`GROWTH_MIN_CHUNKS`] chunks (HTML) or [`GROWTH_MIN_BYTES`] (XML).
     /// An edit holding the content answers no: its growth is measured when
-    /// the next edit begins.
-    pub(super) fn grown_enough(&self) -> bool {
+    /// the next edit begins. `reported` is what the Document's `External`
+    /// last told the GC.
+    pub(super) fn grown_enough(&self, reported: usize) -> bool {
         match self.content.get() {
             None => false,
             Some(body @ Body::Html(_)) => {
@@ -111,7 +112,7 @@ impl DocData {
                 })
             }
             Some(body @ Body::Xml(_)) => {
-                let then = self.external.reported();
+                let then = reported;
                 body.external_bytes()
                     .is_some_and(|now| now >= then.saturating_add((then / 8).max(GROWTH_MIN_BYTES)))
             }
@@ -132,29 +133,21 @@ impl DocData {
 }
 
 impl Payload for DocData {
-    fn memsize(&self) -> usize {
-        /* A size only, so a cell found borrowed counts as empty. */
-        let memo = self.child_memo.try_borrow().map_or(0, |m| m.memsize());
-        /* The content - or, were an edit holding it, which a collection
-         * cannot find (an edit runs no Ruby) but a size need not insist on,
-         * what was last reported for it. */
-        let content = self
-            .external_bytes()
-            .unwrap_or_else(|| self.external.reported());
-        core::mem::size_of::<DocData>()
-            .saturating_add(content)
-            .saturating_add(memo)
-    }
+    /// Read and changed through `&DocData`: what changes is a cell, and the
+    /// content's guards (`bridge::dom`) are held across no call that runs
+    /// the caller's Ruby.
+    type Access = Shared;
 
-    /// Everything reported for the content, which the free callback gives
-    /// back once the content is dropped - or the GC keeps counting freed
-    /// arenas as live and collects ever more eagerly.
-    fn reported_external(&self) -> usize {
-        self.external.reported()
+    fn memsize(&self) -> usize {
+        /* A size only, so a cell found borrowed counts as empty. The
+         * content is not counted here: `nupur` adds what the Document
+         * reported for it (its `External`). */
+        let memo = self.child_memo.try_borrow().map_or(0, |m| m.memsize());
+        core::mem::size_of::<DocData>().saturating_add(memo)
     }
 }
 
-/// A Document wrapper's type: [`DocData`], and in slot 0 the node table.
+/// A Document wrapper's type: [`DocData`], and in table slot 0 the node table.
 ///
 /// The node table: one Ruby wrapper per node, so navigating to the same node
 /// twice gives the SAME object. Without it every navigation made a fresh
@@ -166,12 +159,12 @@ impl Payload for DocData {
 /// Hash rather than a Rust map, so the GC marks the wrappers and moves them
 /// itself, and the one slot is all the Document marks. The cost is
 /// Nokogiri's: a wrapper lives as long as its document.
-pub type DocType = TypedType<DocData, 1>;
+pub type DocType = TypedType<DocData, 0, 1>;
 
 /// A Document held while it is used ([`crate::bridge::typed::Typed`]):
 /// what [`new_html_document`] / [`new_xml_document`] return, so a caller that
 /// works on the new Document before handing it to Ruby keeps it meanwhile.
-pub type DocHandle = crate::bridge::typed::Typed<DocData, 1>;
+pub type DocHandle = crate::bridge::typed::Typed<DocData, 0, 1>;
 
 /// The base type: the kind-agnostic accessors (`doc_content`, `#errors`) accept
 /// either representation.
@@ -281,25 +274,21 @@ fn new_document(
      * clear, freeze or fill it: its values are handed out as node
      * wrappers unchecked. */
     let nodes = crate::nupur::table::IntTable::new_hidden(ruby)?;
-    ty.wrap_hidden(
+    let data = DocData {
+        content: OnceCell::new(),
+        edits: Cell::new(EditState::default()),
+        chunks: Cell::new(0),
+        child_memo: RefCell::new(ChildPositionMemo::default()),
+        stamp: Cell::new(0),
+    };
+    ty.wrap_hidden::<Value>(
         ruby,
-        Birth {
-            klass,
-            data: DocData {
-                content: OnceCell::new(),
-                edits: Cell::new(EditState::default()),
-                external: crate::bridge::typed::External::new(),
-                chunks: Cell::new(0),
-                child_memo: RefCell::new(ChildPositionMemo::default()),
-                stamp: Cell::new(0),
-            },
-            roots: [nodes],
-        },
+        Birth::new(klass, data, []).with_tables([nodes]),
         /* Written before it is hidden, and a failure hides it all the
          * same: no content-less Document is left where `ObjectSpace`
          * lists it. */
         &[(ivar_errors(), errors)],
-        |d| {
+        |d, external| {
             let (stamp, content) = make()?;
             /* A wrapper just made, with no content yet. */
             if d.content.set(content).is_err() {
@@ -308,7 +297,7 @@ fn new_document(
             d.stamp.set(stamp);
             /* Reported through the handle `wrap_hidden` holds the object
              * by: nothing else refers to it yet, and the report may collect. */
-            account_data(ruby, d);
+            account_data(ruby, d, external);
             Ok(())
         },
     )
@@ -321,10 +310,11 @@ fn new_document(
 /// `rb_doc`, a VALUE known to be a Document (a node's keepalive Document,
 /// or a Document method's receiver), as the handle its content is borrowed
 /// through: the guards below borrow it, so the Document is held for as long
-/// as they are. A mismatch is a broken invariant, and panics.
+/// as they are. A mismatch is a broken invariant, answered as Ruby's own
+/// `TypeError`.
 #[inline]
-pub fn doc_known(rb_doc: Value) -> DocHandle {
-    DOC_TYPE.known(rb_doc)
+pub fn doc_known(rb_doc: Value) -> Result<DocHandle, Error> {
+    DOC_TYPE.check(rb_doc)
 }
 
 /// The content of `doc`. Every Document that Ruby can reach has one
@@ -418,7 +408,7 @@ pub(in crate::bridge) fn with_html_parsed_known<R>(
     rb_doc: Value,
     f: impl FnOnce(&HtmlParsed) -> R,
 ) -> Result<R, Error> {
-    let doc = doc_known(rb_doc);
+    let doc = doc_known(rb_doc)?;
     let read = html_read(&doc)?;
     Ok(f(read.parsed()))
 }
@@ -427,7 +417,7 @@ pub(in crate::bridge) fn with_html_parsed_known<R>(
 static ERRORS: HiddenIvar = HiddenIvar::new(c"makiri_errors");
 
 /// The name of [`ERRORS`].
-pub(in crate::bridge) fn ivar_errors() -> crate::bridge::rb::HiddenId {
+pub(in crate::bridge) fn ivar_errors() -> crate::bridge::rb::OwnedId {
     ERRORS.id()
 }
 

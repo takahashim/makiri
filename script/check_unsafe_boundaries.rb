@@ -54,7 +54,6 @@ end
 UNSAFE_ISLANDS = {
   "engine/no_unwind.rs" => 2,
   "falloc/lib.rs" => 1,
-  "init.rs" => 1,
   "reference/lexbor/abi.rs" => 4,
   "reference/lexbor/adapter/arena_bytes.rs" => 14,
   "reference/lexbor/adapter/html/attrs.rs" => 19,

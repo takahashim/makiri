@@ -79,6 +79,33 @@ macro_rules! no_unwind_sites {
 no_unwind_sites! {
     /// [`crate::protect::call`]'s `rb_protect` thunk.
     ProtectThunk => "nupur_unwinds_protect_thunk",
+    /// A type's mark callback (`crate::typed`'s).
+    GcMark => "nupur_unwinds_gc_mark",
+    /// A non-embeddable type's free callback: the data's drop, and its
+    /// `xfree`.
+    GcFree => "nupur_unwinds_gc_free",
+    /// An embeddable type's free callback.
+    GcFreeEmbedded => "nupur_unwinds_gc_free_embedded",
+    /// A type's memsize callback.
+    GcMemsize => "nupur_unwinds_gc_memsize",
+    /// [`crate::raising::rb_hash_foreach`]'s callback.
+    HashEach => "nupur_unwinds_hash_each",
+    /// [`crate::non_raising::rb_thread_call_without_gvl2`]'s body, run with
+    /// the GVL released.
+    GvlBody => "nupur_unwinds_gvl_body",
+    /// [`crate::non_raising::rb_thread_call_without_gvl2`]'s unblock
+    /// function, which Ruby calls from another thread.
+    GvlUnblock => "nupur_unwinds_gvl_unblock",
+    /// [`crate::typed::Obj`]'s `Drop`, which hands its value to
+    /// `keep_alive`.
+    DropObj => "nupur_unwinds_drop_obj",
+    /// [`crate::non_raising::LockedStr::lend`]'s guard, which unlocks the
+    /// String - while a panic unwinds, too.
+    DropUnlock => "nupur_unwinds_drop_unlock",
+    /// A method's trampoline ([`crate::entry`]).
+    Method => "nupur_unwinds_method",
+    /// The extension's `Init_` ([`crate::entry::run_init`]).
+    Init => "nupur_unwinds_init",
     /// The check's own control (`self_test`): a body that CAN unwind, so a
     /// check build that still works leaves exactly this symbol undefined.
     SelfTest => "nupur_unwinds_self_test",

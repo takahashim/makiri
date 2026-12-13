@@ -16,7 +16,7 @@ use crate::bridge::ruby::is_kind_of;
 use crate::bridge::wrapper::keepalive_document;
 use crate::init::{CLASS_DOCUMENT, CLASS_NODE, CLASS_NODE_SET};
 
-fn length(s: NodeSetSelf) -> Result<usize, Error> {
+fn length(_: &Ruby, s: NodeSetSelf) -> Result<usize, Error> {
     s.count()
 }
 
@@ -147,6 +147,14 @@ fn s_new(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
 }
 
 /// From `Init_makiri`, with the classes already defined.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 pub fn init_node_set(ruby: &Ruby) -> Result<(), Error> {
     let klass = CLASS_NODE_SET.defined(ruby)?;
 

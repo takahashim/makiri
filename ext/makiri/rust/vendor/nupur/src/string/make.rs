@@ -4,10 +4,9 @@
 //! ([`utf8_str_from_slices`]) - and a frozen, interned name
 //! ([`interned_utf8_trusting`]).
 
-#![allow(unsafe_code)]
+#![forbid(unsafe_code)]
 
-use crate::rb::value::AsSys;
-use crate::rb::{Error, RString, Ruby};
+use crate::rb::{Error, RString, Ruby, Value};
 
 /// A UTF-8 String holding a copy of `text`; a failed allocation is `Err`
 /// (`NoMemoryError`).
@@ -18,12 +17,7 @@ use crate::rb::{Error, RString, Ruby};
 /// `as_str`, `core::str::from_utf8`); bytes it has not are
 /// [`utf8_str_trusting`]'s.
 pub fn utf8_str(ruby: &Ruby, text: &str) -> Result<RString, Error> {
-    let s = crate::raw::utf8_str_new(ruby, text.as_bytes())?;
-    // SAFETY: `s` was made just now from `text`'s bytes and is referenced
-    // only from this frame; a `&str` is valid UTF-8, all ASCII when
-    // `is_ascii` says so.
-    unsafe { nupur_sys::non_raising::str_mark_coderange(s.as_sys(), text.is_ascii()) };
-    Ok(s)
+    crate::raw::utf8_text_new(ruby, text)
 }
 
 /// A UTF-8 String holding a copy of `bytes`, which the caller holds to be
@@ -37,6 +31,16 @@ pub fn utf8_str(ruby: &Ruby, text: &str) -> Result<RString, Error> {
 /// error and never a String marked valid that is not.
 pub fn utf8_str_trusting(ruby: &Ruby, bytes: &[u8]) -> Result<RString, Error> {
     crate::raw::utf8_str_new(ruby, bytes)
+}
+
+/// [`utf8_str_trusting`] of each of `texts`, the String of `texts[i]` into
+/// `out[i]`, in one protected call rather than one a String - for a
+/// parser's values, made a container at a time. `out` must be as long as
+/// `texts` (an internal error otherwise) and on the stack, where the GC
+/// sees it. A failed allocation is `Err` (`NoMemoryError`), with what `out`
+/// holds then left to the GC.
+pub fn utf8_strs_trusting(ruby: &Ruby, texts: &[&[u8]], out: &mut [Value]) -> Result<(), Error> {
+    crate::raw::utf8_strs_new(ruby, texts, out)
 }
 
 /// An ASCII-8BIT String holding a copy of `bytes` - a hash, a key, bytes
@@ -68,129 +72,71 @@ pub fn utf8_str_filled(
     len: usize,
     fill: impl FnOnce(&mut Unwritten<'_>) -> Result<(), Error>,
 ) -> Result<RString, Error> {
-    // SAFETY: filled below, or emptied by `EmptyUnlessFilled` on every other
-    // way out, before Ruby code can see it.
-    let str = unsafe { crate::raw::utf8_str_unwritten(ruby, len) }?;
-    // SAFETY: `str` is the String just made, of `len` bytes (`rstring_ptr`
-    // is its buffer, the room `rb_str_new` allocated), referenced only from
-    // this frame. Seen as `MaybeUninit`, so nothing reads it unwritten.
-    let buf: &mut [core::mem::MaybeUninit<u8>] = unsafe {
-        let dst =
-            nupur_sys::non_raising::rstring_ptr(str.as_sys()) as *mut core::mem::MaybeUninit<u8>;
-        if len == 0 || dst.is_null() {
-            &mut []
-        } else {
-            core::slice::from_raw_parts_mut(dst, len)
-        }
+    let mut str = Unfilled {
+        ruby,
+        str: Some(crate::raw::unfilled_str(ruby, len)?),
     };
-    /* Armed before `fill` runs, so whatever ends it early - an `Err`, or a
-     * panic unwinding through this frame to the trampoline - empties the
-     * String on the way out; disarmed only once the String is whole. */
-    // SAFETY: the String just made, referenced only from this frame; hiding
-    // writes only its class field, which the reveal below restores.
-    unsafe { crate::rb::object::obj_hide(crate::rb::ReprValue::as_value(str)) };
-    let unfilled = EmptyUnlessFilled(str);
-    let mut w = Unwritten { buf, at: 0 };
-    let filled = fill(&mut w).and_then(|()| {
-        if w.at == len {
-            Ok(())
-        } else {
-            Err(crate::rb::error::internal_error(
-                "a String was left part-written",
-            ))
-        }
-    });
-    filled?;
-    core::mem::forget(unfilled);
-    /* Whole now: shown as a String. A refusal (out of memory) leaves it
-     * hidden and filled, for the GC. */
-    crate::raw::obj_reveal(
-        crate::rb::ReprValue::as_value(str),
-        crate::rb::ReprValue::as_value(ruby.class_string()),
-    )?;
-    Ok(str)
+    if let Some(s) = str.str.as_mut() {
+        fill(&mut Unwritten { str: s })?;
+    }
+    str.finish()
 }
 
-/// Empties, when dropped, a String [`utf8_str_filled`] has not finished
-/// filling: the String is left to the GC, but `ObjectSpace` can still hand it
-/// to Ruby code until then, so it must not carry the bytes it was never
-/// given - whatever its allocation held before. Empty, it holds none. A
-/// `Drop`, so a panic out of `fill` empties it as an `Err` does; forgotten
-/// once the String is whole.
-struct EmptyUnlessFilled(RString);
+/// The String [`utf8_str_filled`] is making (`nupur_sys`' `UnfilledStr`,
+/// hidden from its allocation and shown only once whole), held for the
+/// frame: given up - emptied, and left hidden for the GC - when it is
+/// dropped unshown, by an `Err` or a panic unwinding through the frame.
+struct Unfilled<'a> {
+    ruby: &'a Ruby,
+    /// `None` once it is shown or given up.
+    str: Option<nupur_sys::unfilled::UnfilledStr>,
+}
 
-impl Drop for EmptyUnlessFilled {
-    #[cfg_attr(
-        dylint_lib = "nupur_lints",
-        allow(
-            ffi_without_gvl_proof,
-            reason = "it guards the String `utf8_str_filled` made, with its token, and lives only in that frame"
-        )
-    )]
+impl Unfilled<'_> {
+    /// The String, shown as a String now that every byte is written; one
+    /// left part-written is an internal error, and is given up. A failed
+    /// showing (out of memory) leaves it hidden and filled, for the GC.
+    #[inline]
+    fn finish(mut self) -> Result<RString, Error> {
+        let Some(str) = self.str.take() else {
+            return Err(crate::rb::error::internal_error("a String was shown twice"));
+        };
+        match crate::raw::finish_unfilled(str, self.ruby) {
+            Ok(shown) => shown,
+            Err(part) => {
+                part.abandon(self.ruby.sys());
+                Err(crate::rb::error::internal_error(
+                    "a String was left part-written",
+                ))
+            }
+        }
+    }
+}
+
+impl Drop for Unfilled<'_> {
     fn drop(&mut self) {
+        let Some(str) = self.str.take() else {
+            return;
+        };
+        let gvl = self.ruby.sys();
         /* Run while a panic unwinds, too, where a second panic aborts. */
         crate::no_unwind::must_not_unwind::<crate::no_unwind::DropUnfilled, _>(|| {
-            // SAFETY: the String just made, unfrozen and referenced only
-            // from `utf8_str_filled`'s frame.
-            unsafe { nupur_sys::non_raising::str_empty_unfrozen(self.0.as_sys()) };
+            str.abandon(gvl);
         })
     }
 }
 
 /// The buffer of a String [`utf8_str_filled`] is making, written front to
-/// back: the bytes before `at` are written, the rest are not and cannot be
-/// read.
+/// back: the bytes written so far are counted, the rest cannot be read.
 pub struct Unwritten<'a> {
-    buf: &'a mut [core::mem::MaybeUninit<u8>],
-    at: usize,
+    str: &'a mut nupur_sys::unfilled::UnfilledStr,
 }
 
 impl Unwritten<'_> {
     /// Append `src`; `false`, with nothing written, when it does not fit.
     #[inline]
     pub fn push(&mut self, src: &[u8]) -> bool {
-        let Some(dst) = self
-            .at
-            .checked_add(src.len())
-            .and_then(|end| self.buf.get_mut(self.at..end))
-        else {
-            return false;
-        };
-        // SAFETY: `u8` and `MaybeUninit<u8>` have one layout, and every `u8`
-        // is a valid `MaybeUninit<u8>`; the view is only read.
-        let src: &[core::mem::MaybeUninit<u8>] =
-            unsafe { &*(src as *const [u8] as *const [core::mem::MaybeUninit<u8>]) };
-        copy_small(dst, src);
-        self.at += src.len();
-        true
-    }
-}
-
-/// `dst.copy_from_slice(src)` for slices of one length, with no `memcpy`
-/// call for 16 elements or fewer: two fixed-size copies that overlap. Text
-/// slices are mostly a few bytes, and a `memcpy` call each measured
-/// `doc.text` ~50% slower. The extension's `ceiling_buf::copy_small`, token for
-/// token, which Verus proves (`verus/ceiling_buf.rs`); `rake verus:sync` holds this
-/// copy to it too, since this crate cannot depend on the extension.
-#[inline(always)]
-#[allow(
-    clippy::indexing_slicing,
-    reason = "dst and src are one length, at least K"
-)]
-fn copy_small<T: Copy>(dst: &mut [T], src: &[T]) {
-    #[inline(always)]
-    fn two<const K: usize, T: Copy>(dst: &mut [T], src: &[T]) {
-        let n = src.len();
-        dst[..K].copy_from_slice(&src[..K]);
-        dst[n - K..n].copy_from_slice(&src[n - K..]);
-    }
-    match src.len() {
-        0 => {}
-        1 => dst[0] = src[0],
-        2..=3 => two::<2, T>(dst, src),
-        4..=7 => two::<4, T>(dst, src),
-        8..=16 => two::<8, T>(dst, src),
-        _ => dst.copy_from_slice(src),
+        self.str.push(src)
     }
 }
 
@@ -230,5 +176,5 @@ pub fn utf8_str_from_slices<'a>(
 /// copied unchecked, and bytes that were not would make a wrong String,
 /// never a memory error.
 pub fn interned_utf8_trusting(ruby: &Ruby, bytes: &[u8]) -> Result<RString, Error> {
-    crate::raw::enc_interned_str(bytes, crate::encoding::Encoding::utf8(ruby))
+    crate::raw::enc_interned_str(ruby, bytes, crate::encoding::Encoding::utf8(ruby))
 }

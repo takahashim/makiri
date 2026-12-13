@@ -33,13 +33,13 @@ pub fn parse_xml_document(
 
 /// `Document#root` for an XML document: the root element, or nil.
 pub fn document_root(ruby: &Ruby, rb_self: Value) -> Result<Option<Value>, Error> {
-    let root = xml_read(&doc_known(rb_self))?.root();
+    let root = xml_read(&doc_known(rb_self)?)?.root();
     root.map(|n| wrap_xml_node(ruby, n, rb_self)).transpose()
 }
 
 /// `Document#internal_subset` for an XML document: the DOCTYPE node, or nil.
 pub fn document_internal_subset(ruby: &Ruby, rb_self: Value) -> Result<Option<Value>, Error> {
-    let doctype = xml_read(&doc_known(rb_self))?.doctype();
+    let doctype = xml_read(&doc_known(rb_self)?)?.doctype();
     doctype.map(|n| wrap_xml_node(ruby, n, rb_self)).transpose()
 }
 
@@ -49,7 +49,7 @@ pub fn copy_xml_document(ruby: &Ruby, document: Value) -> Result<Value, Error> {
     /* The wrapper first, while nothing needs freeing (`new_document`). The
      * copy then reads `document` and runs no Ruby. */
     new_xml_document(ruby, || {
-        crate::xml::mutate::copy_document(&*xml_read(&doc_known(document))?).map_err(xml_mut_error)
+        crate::xml::mutate::copy_document(&*xml_read(&doc_known(document)?)?).map_err(xml_mut_error)
     })
     .map(|doc| doc.value())
 }
@@ -74,7 +74,7 @@ pub fn fragment_into(
     source: RString,
     inherit_doc_ns: bool,
 ) -> Result<NodeId, Error> {
-    let handle = doc_known(document);
+    let handle = doc_known(document)?;
     let max_bytes = xml_read(&handle)?.max_bytes();
     let src = xml_decode_input(ruby, source, Some(max_bytes))?;
     let parsed = {
@@ -86,6 +86,6 @@ pub fn fragment_into(
      * rewound what it took), so it reports here, after the loan, as
      * `bridge::html`'s factories do (it may run a collection; the fragment
      * is a bare node of the arena, which `document` keeps). */
-    crate::bridge::wrapper::account_growth(ruby, document);
+    crate::bridge::wrapper::account_growth(ruby, document)?;
     Ok(frag)
 }

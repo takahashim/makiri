@@ -1,8 +1,21 @@
 //! The keywords of Makiri's own parse entries. Reading keywords in general
 //! is `nupur::args`' (`Kwargs`).
 
+use crate::bridge::args::Keyword;
 use crate::bridge::rb::{prelude::*, Error, Value};
 use crate::html_dom::tree_guard::ParseLimits;
+
+/* The keywords Makiri's methods take, each named once and interned at its
+ * first read. */
+pub(crate) static COMMENTS: Keyword = Keyword::new(c"comments");
+pub(crate) static CONTEXT: Keyword = Keyword::new(c"context");
+pub(crate) static ENCODING: Keyword = Keyword::new(c"encoding");
+pub(crate) static INDENT: Keyword = Keyword::new(c"indent");
+pub(crate) static MAX_AMPLIFICATION: Keyword = Keyword::new(c"max_amplification");
+pub(crate) static MAX_BYTES: Keyword = Keyword::new(c"max_bytes");
+pub(crate) static MAX_TREE_DEPTH: Keyword = Keyword::new(c"max_tree_depth");
+pub(crate) static NAMESPACE_MATCHING: Keyword = Keyword::new(c"namespace_matching");
+pub(crate) static PRETTY: Keyword = Keyword::new(c"pretty");
 
 /// The limits of an HTML parse from its `max_tree_depth:` and
 /// `max_amplification:` keywords.

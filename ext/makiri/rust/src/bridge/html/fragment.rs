@@ -224,7 +224,7 @@ pub fn build_fragment(
         ContextArg::Tag(at) => FragmentContext::tag(at),
         ContextArg::Element(el) => {
             html_doc_check(document)?;
-            let handle = doc_known(document);
+            let handle = doc_known(document)?;
             let doc = html_read(&handle)?;
             with_html_node(el.document, el.key, |cn| element_context(cn, doc.doc()))??
         }

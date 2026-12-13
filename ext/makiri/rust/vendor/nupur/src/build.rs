@@ -50,14 +50,22 @@ pub fn aset(h: RHash, k: impl ReprValue, v: impl ReprValue) -> Result<(), Error>
 /// pairs goes in with one protected call ([`insert_pairs`]) rather than one
 /// a pair. Dropped unfinished, it is left hidden, for the GC.
 ///
+/// The Hash is made by the first batch, in the same protected call, and a
+/// Hash filled by one batch alone ([`finish_with`]) is made whole in one
+/// call and never hidden: a fill costs one protected call a batch.
+///
 /// [`finish`]: HashFill::finish
+/// [`finish_with`]: HashFill::finish_with
 /// [`insert_pairs`]: HashFill::insert_pairs
-pub struct HashFill(raw::HiddenHash);
+pub struct HashFill<'r> {
+    ruby: &'r Ruby,
+    hash: Option<raw::HiddenHash>,
+}
 
-impl HashFill {
-    /// An empty Hash, hidden.
-    pub fn new(ruby: &Ruby) -> Result<HashFill, Error> {
-        raw::HiddenHash::new(ruby).map(HashFill)
+impl<'r> HashFill<'r> {
+    /// A fill with nothing in it yet: no Hash is made until a pair is.
+    pub fn new(ruby: &'r Ruby) -> HashFill<'r> {
+        HashFill { ruby, hash: None }
     }
 
     /// `pairs` - key, value, key, value - in one protected call, a later
@@ -65,18 +73,24 @@ impl HashFill {
     /// must be a String or a Symbol, as for [`aset`]; an odd count is an
     /// `ArgumentError`.
     pub fn insert_pairs(&mut self, pairs: &[Value]) -> Result<(), Error> {
-        self.0.bulk_insert(pairs)
+        match &self.hash {
+            Some(h) => h.bulk_insert(self.ruby, pairs),
+            None => {
+                self.hash = Some(raw::HiddenHash::of_pairs(self.ruby, pairs)?);
+                Ok(())
+            }
+        }
     }
 
-    /// `h[k] = v`, as [`aset`].
+    /// `h[k] = v`, as [`aset`]: a batch of one pair.
     pub fn aset(&mut self, k: impl ReprValue, v: impl ReprValue) -> Result<(), Error> {
-        self.0.aset(k.as_value(), v.as_value())
+        self.insert_pairs(&[k.as_value(), v.as_value()])
     }
 
     /// How many keys it holds: fewer than the pairs put in where a key
     /// repeated.
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.hash.as_ref().map_or(0, raw::HiddenHash::len)
     }
 
     /// Whether it holds no key.
@@ -85,8 +99,17 @@ impl HashFill {
     }
 
     /// The Hash, shown: Ruby code may find it from here on.
-    pub fn finish(self, ruby: &Ruby) -> Result<RHash, Error> {
-        self.0.show(ruby)
+    pub fn finish(self) -> Result<RHash, Error> {
+        self.finish_with(&[])
+    }
+
+    /// [`insert_pairs`](Self::insert_pairs) of a last batch, then
+    /// [`finish`](Self::finish), in one protected call.
+    pub fn finish_with(self, pairs: &[Value]) -> Result<RHash, Error> {
+        match self.hash {
+            Some(h) => h.show_with(self.ruby, pairs),
+            None => raw::hash_of_pairs(self.ruby, pairs),
+        }
     }
 }
 

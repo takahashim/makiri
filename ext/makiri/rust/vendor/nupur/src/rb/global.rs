@@ -2,7 +2,7 @@
 //! and [`RbConst`], the class handles an extension defines at `Init_` and
 //! reads in its methods.
 
-#![allow(unsafe_code)]
+#![forbid(unsafe_code)]
 
 use std::sync::OnceLock;
 
@@ -20,48 +20,65 @@ use super::value::{ExceptionClass, RClass, RModule, ReprValue, Value};
 pub trait Shareable: ReprValue + sealed::Sealed {}
 
 mod sealed {
-    pub trait Sealed {}
+    /// The handle as `nupur_sys`'s kind, which `nupur_sys::rooted` roots.
+    pub trait Sealed: Sized {
+        type Sys: nupur_sys::rooted::Shareable;
+        fn to_sys(self) -> Self::Sys;
+        fn of_sys(k: Self::Sys) -> Self;
+    }
 }
 
 macro_rules! shareable {
-    ($($t:ty),*) => {
+    ($($t:ty => $sys:ty),*) => {
         $(
-            impl sealed::Sealed for $t {}
+            impl sealed::Sealed for $t {
+                type Sys = $sys;
+                #[inline(always)]
+                fn to_sys(self) -> $sys {
+                    self.proof()
+                }
+                #[inline(always)]
+                fn of_sys(k: $sys) -> $t {
+                    <$t>::from_proof(k)
+                }
+            }
             impl Shareable for $t {}
         )*
     };
 }
 
-shareable!(RClass, RModule, ExceptionClass, DataClass);
+shareable!(
+    RClass => nupur_sys::non_raising::Cls,
+    RModule => nupur_sys::non_raising::Mdl,
+    ExceptionClass => nupur_sys::non_raising::Exc,
+    DataClass => nupur_sys::typed::DataCls
+);
 
 /// A value kept for the rest of the process: registered with the GC as a
 /// mark root, so it is never collected or moved, and readable from any
 /// thread that holds its Ractor's GVL ([`Opaque::get`]) - a [`Shareable`]
 /// value, so from any Ractor. What the class table in
 /// an extension's `Init_` registers are made of.
-#[derive(Clone, Copy)]
-pub struct Opaque<T>(T);
+/// `Send` and `Sync` as `nupur_sys::rooted::Rooted` is, which holds why.
+pub struct Opaque<T: Shareable>(nupur_sys::rooted::Rooted<T::Sys>);
 
-// SAFETY: an `Opaque` is read only through `Opaque::get`, which takes the
-// GVL's proof; the value itself is pinned and rooted by `register`, and is
-// `Shareable`, so a thread of any Ractor may read it.
-unsafe impl<T: Shareable> Send for Opaque<T> {}
-// SAFETY: as `Send`.
-unsafe impl<T: Shareable> Sync for Opaque<T> {}
+impl<T: Shareable> Clone for Opaque<T> {
+    fn clone(&self) -> Opaque<T> {
+        *self
+    }
+}
+impl<T: Shareable> Copy for Opaque<T> {}
 
 impl<T: Shareable> Opaque<T> {
     /// `v`, rooted with the GC for the rest of the process.
     pub fn register(v: T) -> Result<Opaque<T>, Error> {
-        crate::raw::gc_register_mark_object(v.as_value())?;
-        Ok(Opaque(v))
+        Ok(Opaque(crate::raw::register_root(v)?))
     }
-}
 
-impl<T: Copy> Opaque<T> {
     /// The value it keeps, read with the GVL held.
     #[inline]
-    pub fn get(self, _: &Ruby) -> T {
-        self.0
+    pub fn get(self, ruby: &Ruby) -> T {
+        T::of_sys(self.0.get(ruby.sys()))
     }
 }
 
@@ -75,25 +92,22 @@ impl<T: Copy> Opaque<T> {
 /// Unset is the state before the extension's `Init_`, when none of the methods that read
 /// one exist yet. A read in that state answers `None` (or the documented
 /// fallback of the reader below) rather than panicking.
-pub struct RbConst<T>(OnceLock<Opaque<T>>);
+pub struct RbConst<T: Shareable>(OnceLock<Opaque<T>>);
 
-impl<T: ReprValue> Default for RbConst<T> {
+impl<T: Shareable> Default for RbConst<T> {
     fn default() -> RbConst<T> {
         RbConst::new()
     }
 }
 
-impl<T: ReprValue> RbConst<T> {
+impl<T: Shareable> RbConst<T> {
     pub const fn new() -> RbConst<T> {
         RbConst(OnceLock::new())
     }
 
     /// Record `v`, rooted for the rest of the process. `Init_` is the only
     /// writer, and a second write is refused rather than replacing the first.
-    pub fn set(&self, v: T) -> Result<(), Error>
-    where
-        T: Shareable,
-    {
+    pub fn set(&self, v: T) -> Result<(), Error> {
         const TWICE: &str = "a constant handle was set twice";
         /* Refused before the value is rooted: a root is never released, so
          * rooting one the cell then turns away would keep it for good. (The
@@ -136,6 +150,6 @@ impl RbConst<ExceptionClass> {
 /// Is `v` an instance of the class in `klass`? `false` before the extension's `Init_`,
 /// when no class of ours exists for it to be an instance of.
 #[inline]
-pub fn is_kind_of<C: ReprValue>(ruby: &Ruby, v: Value, klass: &RbConst<C>) -> bool {
+pub fn is_kind_of<C: Shareable>(ruby: &Ruby, v: Value, klass: &RbConst<C>) -> bool {
     klass.get(ruby).is_some_and(|c| v.is_kind_of(c))
 }

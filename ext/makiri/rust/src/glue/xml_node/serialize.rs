@@ -20,16 +20,23 @@ fn to_xml_opts(ruby: &Ruby, args: &[Value]) -> Result<(i32, Value), Error> {
     let kw = Kwargs::scan(ruby, args)?;
     /* Any other keyword is `ArgumentError`: a misspelt one is not quietly
      * the default. */
-    let kw = kw.only(ruby, &["pretty", "indent", "encoding"])?;
+    let kw = kw.only(
+        ruby,
+        [
+            &crate::glue::kwargs::PRETTY,
+            &crate::glue::kwargs::INDENT,
+            &crate::glue::kwargs::ENCODING,
+        ],
+    )?;
     let mut width = 0i32;
-    if kw.flag(ruby, "pretty")? {
+    if kw.flag(&crate::glue::kwargs::PRETTY)? {
         width = 2;
     }
-    if let Some(iv) = kw.value(ruby, "indent")? {
+    if let Some(iv) = kw.value(&crate::glue::kwargs::INDENT)? {
         width = i32::try_from(crate::bridge::ruby::index_arg(iv)?.max(0)).unwrap_or(i32::MAX);
     }
     let enc = kw
-        .value(ruby, "encoding")?
+        .value(&crate::glue::kwargs::ENCODING)?
         .unwrap_or(ruby.qnil().as_value());
     Ok((width, enc))
 }
@@ -247,14 +254,14 @@ fn refuse_unwritable_markup(
 
 fn canonicalize(ruby: &Ruby, this: super::XmlSelf, args: &[Value]) -> Result<Value, Error> {
     let kw = Kwargs::scan(ruby, args)?;
-    let kw = kw.only(ruby, &["comments"])?;
-    let comments = kw.flag(ruby, "comments")?;
+    let kw = kw.only(ruby, [&crate::glue::kwargs::COMMENTS])?;
+    let comments = kw.flag(&crate::glue::kwargs::COMMENTS)?;
     let buf = xml_serialize::canonicalize(&*this.read()?, this.id, comments)
         .map_err(|f| failure_error(f, "canonicalize"))?;
     Ok(crate::bridge::string::utf8_str_trusting(ruby, buf.as_slice())?.as_value())
 }
 
-fn no_serialize(_rb_self: Value, _args: &[Value]) -> Result<Value, Error> {
+fn no_serialize(_: &Ruby, _rb_self: Value, _args: &[Value]) -> Result<Value, Error> {
     Err(Error::new(
         crate::bridge::rb::Builtin::NotImplementedError,
         "Makiri::XML does not HTML-serialize (to_html / inner_html / outer_html); \
@@ -263,6 +270,14 @@ fn no_serialize(_rb_self: Value, _args: &[Value]) -> Result<Value, Error> {
 }
 
 /// From `Init_makiri`.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 pub fn init_xml_node_serialize(ruby: &Ruby) -> Result<(), Error> {
     let m = MOD_XML_NODE_METHODS.defined(ruby)?;
     for name in ["to_xml", "to_s"] {
@@ -310,6 +325,14 @@ fn xml_output_encoding_arg(
 }
 
 /// The encoding `v` names, and the name as the caller wrote it.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "looking an encoding up by name may load it (a require); no guard and no borrowed \
+                  String bytes are held across the lookup"
+    )
+)]
 fn given_output_encoding(
     ruby: &Ruby,
     v: Value,

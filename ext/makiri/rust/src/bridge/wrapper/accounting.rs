@@ -3,7 +3,8 @@
 
 #![forbid(unsafe_code)]
 
-use crate::bridge::rb::Value;
+use crate::bridge::rb::{Error, Value};
+use crate::bridge::typed::External;
 
 use super::*;
 
@@ -20,14 +21,16 @@ use super::*;
 /// May run a collection right here, with `rb_doc`'s data borrowed across it
 /// through its handle, which holds the Document meanwhile. Nothing borrowed
 /// from a Ruby String may be held across the call.
-pub(super) fn account_document(ruby: &crate::bridge::rb::Ruby, rb_doc: Value) {
-    account_data(ruby, doc_known(rb_doc).data());
+pub(super) fn account_document(ruby: &crate::bridge::rb::Ruby, rb_doc: Value) -> Result<(), Error> {
+    let doc = doc_known(rb_doc)?;
+    account_data(ruby, doc.data(), doc.external());
+    Ok(())
 }
 
 /// [`account_document`] over the wrapper's data, borrowed from a handle that
 /// holds the object (`new_document`'s fill, for a Document nothing else
-/// refers to yet).
-pub(super) fn account_data(ruby: &crate::bridge::rb::Ruby, d: &DocData) {
+/// refers to yet), and reported through the Document's own `External`.
+pub(super) fn account_data(ruby: &crate::bridge::rb::Ruby, d: &DocData, external: External<'_>) {
     /* Content an edit holds is measured at the next report - which no
      * caller reaches with an edit open, since none runs Ruby. */
     let (Some(now), Some(chunks)) = (d.external_bytes(), d.arena_chunks()) else {
@@ -36,7 +39,7 @@ pub(super) fn account_data(ruby: &crate::bridge::rb::Ruby, d: &DocData) {
     d.chunks.set(chunks);
     /* The report may run a collection, which reads `d` shared - as it may:
      * nothing holds it `&mut`. */
-    d.external.report(ruby, now);
+    external.report(ruby, now);
 }
 
 /// Chunks an HTML document's pools must gain before [`account_growth`]
@@ -67,16 +70,17 @@ pub(super) const GROWTH_MIN_BYTES: usize = 512 * 1024;
 /// `rb_doc` on the caller's stack and no borrowed Ruby String held - which is
 /// so at the start of an edit, before any argument is converted, and after a
 /// loan, whose arguments were copies.
-pub fn account_growth(ruby: &crate::bridge::rb::Ruby, rb_doc: Value) {
-    account_growth_of(ruby, &doc_known(rb_doc));
+pub fn account_growth(ruby: &crate::bridge::rb::Ruby, rb_doc: Value) -> Result<(), Error> {
+    account_growth_of(ruby, &doc_known(rb_doc)?);
+    Ok(())
 }
 
 /// [`account_growth`] for a caller that already holds the Document's handle
 /// (an edit's receiver, a loan's document), which holds it through the
 /// report.
 pub fn account_growth_of(ruby: &crate::bridge::rb::Ruby, doc: &DocHandle) {
-    if doc.data().grown_enough() {
-        account_data(ruby, doc.data());
+    if doc.data().grown_enough(doc.external().reported()) {
+        account_data(ruby, doc.data(), doc.external());
     }
 }
 
@@ -89,6 +93,6 @@ pub fn account_growth_of(ruby: &crate::bridge::rb::Ruby, doc: &DocHandle) {
 /// Called once the evaluate's read is over, since the report may run a
 /// collection: like [`account_document`], with `rb_doc` on the caller's stack
 /// and no borrowed Ruby String held.
-pub fn account_kept_order(ruby: &crate::bridge::rb::Ruby, rb_doc: Value) {
-    account_document(ruby, rb_doc);
+pub fn account_kept_order(ruby: &crate::bridge::rb::Ruby, rb_doc: Value) -> Result<(), Error> {
+    account_document(ruby, rb_doc)
 }

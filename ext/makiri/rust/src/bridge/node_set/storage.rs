@@ -25,11 +25,17 @@ pub(super) struct NodeVec {
     /// Every node once the set has spilled (its capacity is then non-zero);
     /// empty, holding no allocation, before. On the system allocator through
     /// `falloc`, so `rake oom` fails each growth; its bytes are reported to
-    /// Ruby's GC as a Document's arena is (`reported`).
+    /// Ruby's GC as a Document's arena is, through the set's own `External`
+    /// ([`Report`]), which `nupur` gives back when the set is freed.
     heap: Vec<NodeWord>,
-    /// The heap's bytes as last reported to the GC, given back when the set
-    /// is freed.
-    pub(super) reported: crate::bridge::typed::External,
+}
+
+/// What a growth is reported with: the GVL's token, and the `External` of
+/// the set whose nodes these are (`Typed::external`).
+#[derive(Clone, Copy)]
+pub(super) struct Report<'a> {
+    pub(super) ruby: &'a Ruby,
+    pub(super) external: crate::bridge::typed::External<'a>,
 }
 
 /// Why a push was refused.
@@ -68,7 +74,6 @@ impl NodeVec {
             inline: [NodeWord::NULL; INLINE_NODES],
             inline_len: 0,
             heap: Vec::new(),
-            reported: crate::bridge::typed::External::new(),
         }
     }
 
@@ -76,25 +81,21 @@ impl NodeVec {
     /// growth is memory Ruby did not allocate and would not otherwise see.
     /// Called after each growth, which is under the GVL (a fill runs in a
     /// method).
-    pub(super) fn account(&mut self, ruby: &Ruby) {
+    pub(super) fn account(&mut self, gc: Report<'_>) {
         let bytes = self
             .heap
             .capacity()
             .saturating_mul(core::mem::size_of::<NodeWord>());
-        self.reported.report(ruby, bytes);
+        gc.external.report(gc.ruby, bytes);
     }
 
     /// Room for `want` nodes in all on the heap.
-    pub(super) fn grow_to(
-        &mut self,
-        ruby: &crate::bridge::rb::Ruby,
-        want: usize,
-    ) -> Result<(), PushError> {
+    pub(super) fn grow_to(&mut self, gc: Report<'_>, want: usize) -> Result<(), PushError> {
         let more = want.saturating_sub(self.heap.len());
         self.heap
             .falloc_reserve(more)
             .map_err(|()| PushError::NoMemory)?;
-        self.account(ruby);
+        self.account(gc);
         Ok(())
     }
 
@@ -110,11 +111,6 @@ impl NodeVec {
         }
     }
 
-    /// The nodes held outside the set's own memory, for its size report.
-    pub(super) fn capacity(&self) -> usize {
-        self.heap.capacity()
-    }
-
     pub(super) fn as_slice(&self) -> &[NodeWord] {
         if self.spilled() {
             self.heap.as_slice()
@@ -125,12 +121,8 @@ impl NodeVec {
 
     /// Move to the heap with room for `n` nodes (at least the ones held), in
     /// one allocation.
-    pub(super) fn spill(
-        &mut self,
-        ruby: &crate::bridge::rb::Ruby,
-        n: usize,
-    ) -> Result<(), PushError> {
-        self.grow_to(ruby, n.max(self.inline_len))?;
+    pub(super) fn spill(&mut self, gc: Report<'_>, n: usize) -> Result<(), PushError> {
+        self.grow_to(gc, n.max(self.inline_len))?;
         for &w in &self.inline[..self.inline_len] {
             /* Room was reserved above, so this grows nothing. */
             self.heap.falloc_push(w).map_err(|()| PushError::NoMemory)?;
@@ -141,15 +133,11 @@ impl NodeVec {
 
     /// Append to the heap, growing it (and reporting the growth) when full.
     #[inline]
-    pub(super) fn heap_push(
-        &mut self,
-        ruby: &crate::bridge::rb::Ruby,
-        w: NodeWord,
-    ) -> Result<(), PushError> {
+    pub(super) fn heap_push(&mut self, gc: Report<'_>, w: NodeWord) -> Result<(), PushError> {
         let full = self.heap.len() == self.heap.capacity();
         self.heap.falloc_push(w).map_err(|()| PushError::NoMemory)?;
         if full {
-            self.account(ruby);
+            self.account(gc);
         }
         Ok(())
     }
@@ -157,16 +145,12 @@ impl NodeVec {
     /// Make room for `n` nodes (at most [`NODE_SET_MAX`]) in one allocation,
     /// so the pushes that follow cannot reallocate. Room that fits inline
     /// takes none.
-    pub(super) fn reserve(
-        &mut self,
-        ruby: &crate::bridge::rb::Ruby,
-        n: usize,
-    ) -> Result<(), PushError> {
+    pub(super) fn reserve(&mut self, gc: Report<'_>, n: usize) -> Result<(), PushError> {
         let n = n.min(NODE_SET_MAX);
         if self.spilled() {
-            self.grow_to(ruby, n)
+            self.grow_to(gc, n)
         } else if n > INLINE_NODES {
-            self.spill(ruby, n)
+            self.spill(gc, n)
         } else {
             Ok(())
         }
@@ -177,16 +161,16 @@ impl NodeVec {
     /// then filled in one loop, the size cap checked once for the whole run.
     pub(super) fn extend(
         &mut self,
-        ruby: &crate::bridge::rb::Ruby,
+        gc: Report<'_>,
         nodes: impl Iterator<Item = NodeWord>,
     ) -> Result<(), PushError> {
         let mut nodes = nodes.peekable();
-        self.reserve(ruby, self.len().saturating_add(nodes.size_hint().0))?;
+        self.reserve(gc, self.len().saturating_add(nodes.size_hint().0))?;
         while nodes.peek().is_some() {
             if self.spilled() {
                 let room = NODE_SET_MAX.saturating_sub(self.heap.len());
                 for w in nodes.by_ref().take(room) {
-                    self.heap_push(ruby, w)?;
+                    self.heap_push(gc, w)?;
                 }
                 if nodes.peek().is_some() {
                     return Err(PushError::SizeLimit);
@@ -194,7 +178,7 @@ impl NodeVec {
                 return Ok(());
             }
             if let Some(w) = nodes.next() {
-                self.push(ruby, w)?;
+                self.push(gc, w)?;
             }
         }
         Ok(())
@@ -202,16 +186,12 @@ impl NodeVec {
 
     /// Append one node: `Err` for the size cap or a failed allocation.
     #[inline]
-    pub(super) fn push(
-        &mut self,
-        ruby: &crate::bridge::rb::Ruby,
-        node: NodeWord,
-    ) -> Result<(), PushError> {
+    pub(super) fn push(&mut self, gc: Report<'_>, node: NodeWord) -> Result<(), PushError> {
         if self.spilled() {
             if self.heap.len() >= NODE_SET_MAX {
                 return Err(PushError::SizeLimit);
             }
-            return self.heap_push(ruby, node);
+            return self.heap_push(gc, node);
         }
         if let Some(slot) = self.inline.get_mut(self.inline_len) {
             *slot = node;
@@ -220,7 +200,7 @@ impl NodeVec {
         }
         /* Full inline: spill, with room to grow (NODE_SET_MAX is far above
          * INLINE_NODES, so the cap is not reached here). */
-        self.spill(ruby, INLINE_NODES * 4)?;
-        self.heap_push(ruby, node)
+        self.spill(gc, INLINE_NODES * 4)?;
+        self.heap_push(gc, node)
     }
 }

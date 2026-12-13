@@ -12,14 +12,6 @@ use super::ruby::Ruby;
 use super::value::{ExceptionClass, RClass, RModule, ReprValue, Value};
 use crate::cname::CName;
 
-/// `name` as the C string a definition takes; a name with a NUL, or one too
-/// long, is refused.
-pub(crate) fn c_name(name: &str) -> Result<CName, Error> {
-    CName::new(name.as_bytes()).ok_or_else(|| {
-        crate::rb::error::arg_error("a name to define that is too long or holds a NUL byte")
-    })
-}
-
 /// What a class and a module both are: a namespace that holds constants,
 /// methods and other classes.
 ///
@@ -41,8 +33,15 @@ pub(crate) fn c_name(name: &str) -> Result<CName, Error> {
 /// ```
 pub trait Module: ReprValue + sealed::Sealed {
     /// `class name < superclass` under this module.
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        expect(
+            runs_callers_ruby,
+            reason = "a definition runs the hooks already defined (inherited, method_added, const_added): the caller's Ruby, allowed in Init_; each caller says so"
+        )
+    )]
     fn define_class(self, name: &str, superclass: RClass) -> Result<RClass, Error> {
-        crate::raw::define_class_under(self, &c_name(name)?, superclass)
+        crate::raw::define_class_under(self, &CName::of(name)?, superclass)
     }
 
     /// A class `name` under this module whose instances are the layer's
@@ -59,29 +58,41 @@ pub trait Module: ReprValue + sealed::Sealed {
     /// new class, so a hook defined before `Init_` (`Object.inherited`) runs
     /// and may add to it - load-time Ruby the program itself installed,
     /// which other tools that track subclasses rely on being called.
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        expect(
+            runs_callers_ruby,
+            reason = "a definition runs the hooks already defined (inherited, method_added, const_added): the caller's Ruby, allowed in Init_; each caller says so"
+        )
+    )]
     fn define_data_class(
         self,
         ruby: &Ruby,
         name: &str,
         superclass: Option<DataClass>,
     ) -> Result<DataClass, Error> {
-        let c = c_name(name)?;
+        let c = CName::of(name)?;
         let id = crate::rb::Id::intern(ruby, &c)?;
         if crate::raw::const_defined_at(self, id)? {
             return Err(crate::rb::error::type_error(format_args!(
                 "{name} is already defined: a class of wrapped objects is made by the extension, not taken over"
             )));
         }
-        let sup = superclass.map_or_else(|| ruby.class_object(), |d| d.0);
-        let class = crate::raw::define_class_under(self, &c, sup)?;
-        crate::raw::undef_alloc_func(class)?;
+        let class = crate::raw::define_data_class_under(self, &c, superclass.map(|d| d.0))?;
         Ok(DataClass(class))
     }
 
     /// An exception class `name < superclass` under this module.
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        expect(
+            runs_callers_ruby,
+            reason = "a definition runs the hooks already defined (inherited, method_added, const_added): the caller's Ruby, allowed in Init_; each caller says so"
+        )
+    )]
     fn define_error(self, name: &str, superclass: ExceptionClass) -> Result<ExceptionClass, Error> {
-        let sup = RClass::from_known(superclass.as_value());
-        let class = crate::raw::define_class_under(self, &c_name(name)?, sup)?;
+        let sup = superclass.as_class();
+        let class = crate::raw::define_class_under(self, &CName::of(name)?, sup)?;
         /* A class under an exception class is one; checked all the same. */
         ExceptionClass::from_value(class.as_value()).ok_or_else(|| {
             crate::rb::error::internal_error("a class under an exception class is not one")
@@ -89,28 +100,63 @@ pub trait Module: ReprValue + sealed::Sealed {
     }
 
     /// `module name` under this module.
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        expect(
+            runs_callers_ruby,
+            reason = "a definition runs the hooks already defined (inherited, method_added, const_added): the caller's Ruby, allowed in Init_; each caller says so"
+        )
+    )]
     fn define_module(self, name: &str) -> Result<RModule, Error> {
-        crate::raw::define_module_under(self, &c_name(name)?)
+        crate::raw::define_module_under(self, &CName::of(name)?)
     }
 
     /// The constant `name` = `value`.
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        expect(
+            runs_callers_ruby,
+            reason = "a definition runs the hooks already defined (inherited, method_added, const_added): the caller's Ruby, allowed in Init_; each caller says so"
+        )
+    )]
     fn const_set(self, ruby: &Ruby, name: &str, value: impl ReprValue) -> Result<(), Error> {
-        crate::raw::const_set(ruby, self, &c_name(name)?, value.as_value())
+        crate::raw::const_set(ruby, self, &CName::of(name)?, value.as_value())
     }
 
     /// A public instance method.
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        expect(
+            runs_callers_ruby,
+            reason = "a definition runs the hooks already defined (inherited, method_added, const_added): the caller's Ruby, allowed in Init_; each caller says so"
+        )
+    )]
     fn define_method(self, name: &str, func: Func) -> Result<(), Error> {
-        crate::raw::define_method(self, &c_name(name)?, func, Visibility::Public)
+        crate::raw::define_method(self, &CName::of(name)?, func, Visibility::Public)
     }
 
     /// A private instance method.
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        expect(
+            runs_callers_ruby,
+            reason = "a definition runs the hooks already defined (inherited, method_added, const_added): the caller's Ruby, allowed in Init_; each caller says so"
+        )
+    )]
     fn define_private_method(self, name: &str, func: Func) -> Result<(), Error> {
-        crate::raw::define_method(self, &c_name(name)?, func, Visibility::Private)
+        crate::raw::define_method(self, &CName::of(name)?, func, Visibility::Private)
     }
 
     /// A module function: a private instance method and a singleton method.
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        expect(
+            runs_callers_ruby,
+            reason = "a definition runs the hooks already defined (inherited, method_added, const_added): the caller's Ruby, allowed in Init_; each caller says so"
+        )
+    )]
     fn define_module_function(self, name: &str, func: Func) -> Result<(), Error> {
-        crate::raw::define_method(self, &c_name(name)?, func, Visibility::ModuleFunction)
+        crate::raw::define_method(self, &CName::of(name)?, func, Visibility::ModuleFunction)
     }
 
     /// The constant `name`, which the extension's own Ruby defines. Ruby
@@ -125,14 +171,27 @@ pub trait Module: ReprValue + sealed::Sealed {
         )
     )]
     fn const_get(self, ruby: &Ruby, name: &str) -> Result<Value, Error> {
-        crate::raw::const_get(ruby, self, &c_name(name)?)
+        crate::raw::const_get(ruby, self, &CName::of(name)?)
+    }
+
+    /// [`const_get`](Self::const_get) with the name already interned (an
+    /// [`IdConst`](crate::rb::call::IdConst) read): no intern on each call.
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        expect(
+            runs_callers_ruby,
+            reason = "rb_const_get: this method is, and its callers allow it"
+        )
+    )]
+    fn const_get_id(self, id: crate::rb::Id) -> Result<Value, Error> {
+        crate::raw::const_get_id(self, id)
     }
 
     /// Whether this module itself holds a constant `name` - an autoload
     /// counts, and nothing is loaded. For a library the caller may or may
     /// not have required (`JSON::State`).
     fn const_defined(self, ruby: &Ruby, name: &str) -> Result<bool, Error> {
-        let id = crate::rb::Id::intern(ruby, &c_name(name)?)?;
+        let id = crate::rb::Id::intern(ruby, &CName::of(name)?)?;
         crate::raw::const_defined_at(self, id)
     }
 
@@ -145,8 +204,15 @@ pub trait Module: ReprValue + sealed::Sealed {
 /// What every object can have: a singleton method.
 pub trait Object: ReprValue {
     /// A method on this object alone - a class method, for a class.
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        expect(
+            runs_callers_ruby,
+            reason = "a definition runs the hooks already defined (inherited, method_added, const_added): the caller's Ruby, allowed in Init_; each caller says so"
+        )
+    )]
     fn define_singleton_method(self, name: &str, func: Func) -> Result<(), Error> {
-        crate::raw::define_singleton_method(self.as_value(), &c_name(name)?, func)
+        crate::raw::define_singleton_method(self.as_value(), &CName::of(name)?, func)
     }
 }
 
@@ -159,12 +225,26 @@ pub trait Object: ReprValue {
 /// way to make one from an arbitrary class: no `from_value`.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-pub struct DataClass(RClass);
+pub struct DataClass(nupur_sys::typed::DataCls);
 
 impl ReprValue for DataClass {
     #[inline]
     fn as_value(self) -> Value {
-        self.0.as_value()
+        Value::from_sys(self.0.class().as_value())
+    }
+}
+
+impl DataClass {
+    /// The class, as `nupur_sys` proved it.
+    #[inline]
+    pub(crate) fn proof(self) -> nupur_sys::typed::DataCls {
+        self.0
+    }
+
+    /// The handle of a class `nupur_sys` proved a data class.
+    #[inline]
+    pub(crate) fn from_proof(cls: nupur_sys::typed::DataCls) -> DataClass {
+        DataClass(cls)
     }
 }
 
@@ -208,23 +288,50 @@ impl ReprValue for Namespace {
 
 impl Module for Namespace {}
 
-mod sealed {
+pub(crate) mod sealed {
+    use super::{DataClass, Namespace, RClass, RModule};
+    use nupur_sys::non_raising::Nsp;
+
     /// What makes a [`super::Module`]: the layer's class and module handles
-    /// alone.
-    pub trait Sealed {}
-    impl Sealed for super::RClass {}
-    impl Sealed for super::RModule {}
-    impl Sealed for super::DataClass {}
-    impl Sealed for super::Namespace {}
+    /// alone, each of which proves it a namespace.
+    pub trait Sealed {
+        /// The proof that it is a Class or a Module.
+        fn namespace(self) -> Nsp;
+    }
+
+    impl Sealed for RClass {
+        #[inline]
+        fn namespace(self) -> Nsp {
+            self.proof().namespace()
+        }
+    }
+
+    impl Sealed for RModule {
+        #[inline]
+        fn namespace(self) -> Nsp {
+            self.proof().namespace()
+        }
+    }
+
+    impl Sealed for DataClass {
+        #[inline]
+        fn namespace(self) -> Nsp {
+            self.0.class().namespace()
+        }
+    }
+
+    impl Sealed for Namespace {
+        #[inline]
+        fn namespace(self) -> Nsp {
+            match self {
+                Namespace::Class(c) => c.namespace(),
+                Namespace::Module(m) => m.namespace(),
+            }
+        }
+    }
 }
 
 impl Module for RClass {}
 impl Module for RModule {}
 impl Object for RClass {}
 impl Object for RModule {}
-
-/// Freeze `v` (`rb_obj_freeze`); a failed allocation of its frozen shape is
-/// `Err` (`NoMemoryError`).
-pub fn freeze(v: impl ReprValue) -> Result<(), Error> {
-    crate::raw::obj_freeze(v.as_value())
-}

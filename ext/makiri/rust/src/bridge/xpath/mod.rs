@@ -93,12 +93,12 @@ impl Cx {
     ) -> Result<(Result<XPathValue, XPathError>, bool), Error> {
         Ok(match DocKind::of(document) {
             DocKind::Xml => {
-                let handle = doc_known(document);
+                let handle = doc_known(document)?;
                 let doc = xml_read(&handle)?;
                 (run_on(&self.session, &*doc, ast, answer), false)
             }
             DocKind::Html => {
-                let handle = doc_known(document);
+                let handle = doc_known(document)?;
                 let doc = html_read(&handle)?;
                 let had = doc.parsed().has_doc_order();
                 let value = run_on(
@@ -287,7 +287,7 @@ pub fn evaluate_query(
     let (value, built_order) = ctx.run(document, ast, answer)?;
     /* A document-order index the evaluate built is the document's now. */
     if built_order {
-        crate::bridge::wrapper::account_kept_order(ruby, document);
+        crate::bridge::wrapper::account_kept_order(ruby, document)?;
     }
     value.map_err(|error| xpath_error(&error))
 }

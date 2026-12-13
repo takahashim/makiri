@@ -24,10 +24,21 @@ use crate::init::MOD_HTML_NODE_METHODS;
 /// Nokogiri passes, most often as `"UTF-8"` - is taken when it names UTF-8
 /// and refused otherwise. Ignoring it answered a UTF-8 String to a caller
 /// that asked for another encoding.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "looking an encoding up by name may load it (a require); no guard and no borrowed \
+                  String bytes are held across the lookup"
+    )
+)]
 fn layout_opt(ruby: &Ruby, args: &[Value]) -> Result<Layout, Error> {
     let kw = Kwargs::scan(ruby, args)?;
-    let kw = kw.only(ruby, &["pretty", "encoding"])?;
-    if let Some(v) = kw.value(ruby, "encoding")? {
+    let kw = kw.only(
+        ruby,
+        [&crate::glue::kwargs::PRETTY, &crate::glue::kwargs::ENCODING],
+    )?;
+    if let Some(v) = kw.value(&crate::glue::kwargs::ENCODING)? {
         /* Read as Ruby reads an encoding argument: an Encoding, or a String
          * or Symbol naming one; an unknown name is Ruby's ArgumentError. */
         let e = crate::bridge::string::to_encoding(ruby, v)?;
@@ -39,7 +50,7 @@ fn layout_opt(ruby: &Ruby, args: &[Value]) -> Result<Layout, Error> {
             )));
         }
     }
-    Ok(if kw.flag(ruby, "pretty")? {
+    Ok(if kw.flag(&crate::glue::kwargs::PRETTY)? {
         Layout::Pretty
     } else {
         Layout::Plain
@@ -96,6 +107,14 @@ fn inner_html(ruby: &Ruby, this: HtmlSelf, args: &[Value]) -> Result<RString, Er
 }
 
 /// From `Init_makiri`.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 pub fn init_serialize(ruby: &Ruby) -> Result<(), Error> {
     let m = MOD_HTML_NODE_METHODS.defined(ruby)?;
     for name in ["to_html", "to_s", "outer_html"] {

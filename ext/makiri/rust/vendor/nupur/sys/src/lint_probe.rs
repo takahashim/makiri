@@ -15,7 +15,7 @@ fn raising() {
 /// An `unsafe fn` of the crate's, whose contract is the GVL, from a safe
 /// function with no proof (`ffi_without_gvl_proof`).
 fn sys_contract() {
-    unsafe { crate::protect::forget_errinfo() } //~ ffi_without_gvl_proof
+    unsafe { crate::protect::reset_pending_exit() } //~ ffi_without_gvl_proof
 }
 
 /// An `extern "C"` function whose body runs under no guard
@@ -88,6 +88,43 @@ struct Kept {
 /// A protected call's `Caught` thrown away (`discarded_ruby_error`): a raise
 /// or an exit in it would be lost before Nupur made it an `Error`.
 #[rustfmt::skip] // keeps the marker on the line reported
-fn discarded(_: &crate::value::Ruby) -> Option<()> {
-    unsafe { crate::protect::call(|_| ()) }.ok() //~ discarded_ruby_error
+fn discarded(ruby: &crate::value::Ruby) -> Option<()> {
+    unsafe { crate::protect::call(ruby, |_| ()) }.ok() //~ discarded_ruby_error
+}
+
+/// What a raise would `longjmp` over undropped (`drop_in_protected_call`):
+/// made in a closure bound by a `let` first, as the crate's own calls bind
+/// theirs, or in a function taking the token; and a protected call passed
+/// what is not a closure written here.
+#[rustfmt::skip] // keeps each marker on the line reported
+mod protected {
+    use crate::protect::{Caught, Protected};
+
+    fn let_bound(ruby: &crate::value::Ruby) -> Result<usize, Caught> {
+        let fill = |_: &Protected| {
+            let name = String::from("x"); //~ drop_in_protected_call
+            name.len()
+        };
+        unsafe { crate::protect::call(ruby, fill) }
+    }
+
+    fn takes_the_token(_: &Protected) -> usize {
+        String::from("x").len() //~ drop_in_protected_call
+    }
+
+    fn forwarded<F: FnOnce(&Protected) -> usize + Copy>(
+        ruby: &crate::value::Ruby,
+        f: F,
+    ) -> Result<usize, Caught> {
+        unsafe { crate::protect::call(ruby, f) } //~ drop_in_protected_call
+    }
+
+    /* A function taking the token, passed as itself: its body is checked
+     * where it is written, so this passes. */
+    fn passing_a_function(ruby: &crate::value::Ruby) -> Result<usize, Caught> {
+        fn reads(_: &Protected) -> usize {
+            0
+        }
+        unsafe { crate::protect::call(ruby, reads) }
+    }
 }

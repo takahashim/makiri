@@ -65,7 +65,7 @@ impl crate::bridge::wrapper::NodeHandleSource for NodeId {
     }
 
     fn node_type(self, document: Value) -> Result<Option<crate::node_type::NodeType>, Error> {
-        Ok(xml_read(&doc_known(document))?.type_(self).map(Into::into))
+        Ok(xml_read(&doc_known(document)?)?.type_(self).map(Into::into))
     }
 }
 

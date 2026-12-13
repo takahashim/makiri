@@ -42,6 +42,14 @@ pub fn init(ruby: &Ruby) -> Result<(), Error> {
 }
 
 /// The readers - names, content, navigation, attributes - and identity.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 fn init_read(ruby: &Ruby) -> Result<(), Error> {
     let m = node_methods(ruby)?;
 
@@ -125,6 +133,14 @@ fn init_read(ruby: &Ruby) -> Result<(), Error> {
 
 /// Namespace introspection. The `Makiri::XML::Namespace` it hands back is
 /// defined in Ruby.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 fn init_ns(ruby: &Ruby) -> Result<(), Error> {
     let m = node_methods(ruby)?;
     m.define_method("namespace", method!(ns::namespace, 0))?;
@@ -138,6 +154,14 @@ fn init_ns(ruby: &Ruby) -> Result<(), Error> {
 }
 
 /// The mutators, insertion, and the Document factories.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 fn init_mutate(ruby: &Ruby) -> Result<(), Error> {
     let m = node_methods(ruby)?;
     let doc = CLASS_XML_DOCUMENT.defined(ruby)?;

@@ -106,7 +106,8 @@ pub struct Keywords {
 
 impl Keywords {
     pub(crate) fn scan(ruby: &Ruby, keywords: Kwargs) -> Result<Keywords, Error> {
-        let (mode, bindings) = keywords.split_off(ruby, "namespace_matching")?;
+        let (mode, bindings) =
+            keywords.split_off(ruby, &crate::glue::kwargs::NAMESPACE_MATCHING)?;
         let lax = match mode {
             None => false,
             Some(v) => matching_lax(ruby, v)?,
@@ -200,6 +201,14 @@ fn node_at_xpath(ruby: &Ruby, rb_self: Value, args: &[Value]) -> Result<Value, E
 
 /// `#xpath` / `#at_xpath` on both node-method modules. From `Init_makiri`,
 /// after the classes exist.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 pub fn init_xpath(ruby: &Ruby) -> Result<(), Error> {
     for module in [&MOD_HTML_NODE_METHODS, &MOD_XML_NODE_METHODS] {
         let m = module.defined(ruby)?;

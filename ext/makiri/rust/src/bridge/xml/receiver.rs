@@ -62,7 +62,7 @@ impl crate::bridge::rb::TryConvert for XmlSelf {
         Ok(XmlSelf {
             value,
             id: nd.node.xml().ok_or_else(wrapper_without_node)?,
-            document: doc_known(nd.document),
+            document: doc_known(nd.document)?,
         })
     }
 }

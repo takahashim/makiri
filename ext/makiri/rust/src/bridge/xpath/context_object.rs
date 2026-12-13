@@ -67,27 +67,23 @@ struct AstCache(HashMap<Box<[u8]>, Box<Ast>>);
 /// it taking `&Cx`, and refuses a change during a walk all the same (its
 /// session's `is_evaluating`): the engine's own guard, kept as it is.
 pub struct XPathCtx {
+    /* The bytes the cached ASTs hold are reported to the GC through the
+     * context object's own `External` ([`XPathCtxSelf::account_cache`]),
+     * which `nupur` keeps beside this and gives back when it is freed. */
     cache: RefCell<AstCache>,
-    /// The bytes the cached ASTs hold, as reported to the GC - kept outside
-    /// the `RefCell` because `memsize` reads it from the GC, which can land
-    /// while the cache is borrowed.
-    cache_bytes: crate::bridge::typed::External,
     ctx: Cx,
 }
 
 /// No slots: the Document is a hidden ivar of the context object, which the
 /// GC marks and moves itself, and the context node is a token into it.
 impl Payload for XPathCtx {
-    fn memsize(&self) -> usize {
-        core::mem::size_of::<Self>().saturating_add(self.cache_bytes.reported())
-    }
+    /// Read through `&XPathCtx`: the cache is a cell, and the engine context
+    /// guards itself; neither is held across a call that runs the caller's
+    /// Ruby, as none runs while it evaluates.
+    type Access = crate::bridge::typed::Shared;
 
-    /// The cache's report, which the free callback takes back - or the GC
-    /// keeps counting freed ASTs as live, the same balance `DocData` keeps
-    /// for its arena.
-    fn reported_external(&self) -> usize {
-        self.cache_bytes.reported()
-    }
+    /* The default size, the struct alone: the cache's bytes are what the
+     * context reported through its `External`, which `nupur` adds. */
 }
 
 /// The hidden ivar a context keeps its Document in.
@@ -156,16 +152,28 @@ impl XPathCtxSelf {
         let document = self.document();
         self.evaluate_in(ruby, expr, document)
     }
+
+    /// Count `added` more cached bytes, to the context's size and to the GC:
+    /// a context holding up to `AST_CACHE_MAX` parsed expressions is more
+    /// than the few dozen bytes of its struct, and without the report the GC
+    /// never sees it.
+    fn account_cache(&self, ruby: &Ruby, added: usize) {
+        self.0.external().grow(ruby, added);
+    }
+
+    /// Evaluate `expr` in `document`, parsed once and cached.
+    fn evaluate_in(&self, ruby: &Ruby, expr: Value, document: Value) -> Result<Value, Error> {
+        let ev = ruby_verified_text(ruby, expr, "XPath expression")?;
+        /* Held until the evaluation is over: the AST is borrowed from it. */
+        let mut cache = self.cache()?;
+        let (ast, added) =
+            cached_ast(&mut cache, self.ctx.limits(), ev).map_err(|error| xpath_error(&error))?;
+        self.account_cache(ruby, added);
+        evaluate_to_ruby(ruby, &self.ctx, ast, document, Answer::All)
+    }
 }
 
 impl XPathCtx {
-    /// Count `added` more cached bytes, to `size` and to the GC: a context
-    /// holding up to `AST_CACHE_MAX` parsed expressions is more than the few
-    /// dozen bytes of its struct, and without the report the GC never sees it.
-    fn account_cache(&self, ruby: &Ruby, added: usize) {
-        self.cache_bytes.grow(ruby, added);
-    }
-
     fn cache(&self) -> Result<core::cell::RefMut<'_, AstCache>, Error> {
         self.cache.try_borrow_mut().map_err(|_| {
             crate::bridge::ruby::internal_error("an XPath context's cache borrowed twice")
@@ -203,34 +211,22 @@ impl XPathCtx {
         XPATH_CTX_TYPE
             .wrap_hidden::<Value>(
                 ruby,
-                crate::bridge::typed::Birth {
-                    klass: CLASS_XPATH_CONTEXT.defined(ruby)?,
-                    data: XPathCtx {
+                crate::bridge::typed::Birth::new(
+                    CLASS_XPATH_CONTEXT.defined(ruby)?,
+                    XPathCtx {
                         cache: RefCell::new(AstCache(HashMap::new())),
-                        cache_bytes: crate::bridge::typed::External::new(),
                         ctx,
                     },
-                    roots: [],
-                },
+                    [],
+                ),
                 /* The Document, as a hidden ivar: an ordinary Ruby reference.
                  * A write that raises leaves the context hidden, where no Ruby
                  * code can find it without it. */
                 &[(DOCUMENT.id(), document)],
                 /* Complete once its ivars are in: nothing to fill. */
-                |_| Ok(()),
+                |_, _| Ok(()),
             )
             .map(|ctx| ctx.value())
-    }
-
-    /// Evaluate `expr` in `document`, parsed once and cached.
-    fn evaluate_in(&self, ruby: &Ruby, expr: Value, document: Value) -> Result<Value, Error> {
-        let ev = ruby_verified_text(ruby, expr, "XPath expression")?;
-        /* Held until the evaluation is over: the AST is borrowed from it. */
-        let mut cache = self.cache()?;
-        let (ast, added) =
-            cached_ast(&mut cache, self.ctx.limits(), ev).map_err(|error| xpath_error(&error))?;
-        self.account_cache(ruby, added);
-        evaluate_to_ruby(ruby, &self.ctx, ast, document, Answer::All)
     }
 
     /// The engine caps this context evaluates under, for a caller that must

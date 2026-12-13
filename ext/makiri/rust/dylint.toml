@@ -12,3 +12,15 @@ ruby_free = ["makiri_engine"]
 # The engine's own no-unwind proof (`engine/src/no_unwind.rs`), which
 # `rake no_unwind` checks beside Nupur's.
 no_unwind_guards = ["makiri_engine::no_unwind::must_not_unwind"]
+# Makiri's own guards, which `guard_across_ruby` holds as it does a
+# `RefCell`'s: a Document's content borrowed for a read or an edit
+# (`bridge::dom`, over the engine's `doc_cell`). None is held across a call
+# that runs the caller's Ruby.
+guard_types = [
+  "makiri::bridge::dom::HtmlRead",
+  "makiri::bridge::dom::HtmlWrite",
+  "makiri::bridge::dom::XmlRead",
+  "makiri::bridge::dom::XmlWrite",
+  "makiri_engine::doc_cell::Read",
+  "makiri_engine::doc_cell::Write",
+]

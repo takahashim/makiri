@@ -15,19 +15,29 @@
 #![allow(unsafe_code)]
 
 use nupur_sys::non_raising;
-use nupur_sys::ruby_value_type;
 
 use super::error::Error;
-use super::object::{class_inherits, obj_is_kind_of};
 
+// Whether a value is an instance of a class, a class a descendant of one.
+mod ancestry;
+pub(crate) use ancestry::class_inherits;
 // What a String's header says of it: its coderange and encoding index.
 mod header;
 pub(crate) use header::Coderange;
 // An Integer as a Rust number or as decimal digits.
 mod integer;
+// The part of a collection a Range selects.
+mod range;
+// What a Hash may be keyed with.
+mod hash_key;
+pub(crate) use hash_key::not_plain_key;
+pub use hash_key::HashKey;
 // Interned names: a method's, a constant's, a hidden ivar's.
 mod id;
-pub use id::{HiddenId, Id};
+pub use id::{
+    HiddenId, HiddenIdConst, HiddenName, Id, IdConst, Interned, InternedConst, OwnedId,
+    OwnedIdConst,
+};
 
 /// Any Ruby value.
 #[derive(Clone, Copy)]
@@ -42,6 +52,13 @@ impl Value {
     #[inline(always)]
     pub(crate) const fn from_sys(v: nupur_sys::value::Value) -> Value {
         Value(v)
+    }
+
+    /// Whether it is an immediate (a Fixnum, a Symbol, a flonum, `nil`): a
+    /// value with no header, which no flag of an object's describes.
+    #[inline]
+    pub(crate) fn is_immediate(self) -> bool {
+        non_raising::special_const_p(self.0)
     }
 }
 
@@ -69,8 +86,23 @@ pub trait ReprValue: Copy {
     #[inline]
     fn is_frozen(self) -> bool {
         let v = self.as_value().0;
-        // SAFETY: `v` is a live value; a non-immediate has a header to read.
-        non_raising::special_const_p(v) || unsafe { non_raising::frozen_p(v) }
+        non_raising::frozen_value_p(v)
+    }
+
+    /// Whether this is the same object (or immediate) as `other`: Ruby's
+    /// `equal?`, which no method can redefine here.
+    #[inline]
+    fn is(self, other: impl ReprValue) -> bool {
+        self.as_value().0.is(other.as_value().0)
+    }
+
+    /// A hash of which object this is, for a cache keyed by identity
+    /// ([`is`](Self::is)): the same for the same object as long as it stays
+    /// where it is - which a value on the stack does, the GC's stack scan
+    /// pinning it - so the cache's keys are kept on the stack too.
+    #[inline]
+    fn identity_hash(self) -> u64 {
+        self.as_value().0.identity_hash()
     }
 
     /// Whether this value's class is `class` itself, as its header holds
@@ -81,37 +113,34 @@ pub trait ReprValue: Copy {
     #[inline]
     fn has_class(self, class: RClass) -> bool {
         let v = self.as_value().0;
-        // SAFETY: `v` is a live value; a non-immediate has a header to read.
-        !non_raising::special_const_p(v)
-            && unsafe { non_raising::rbasic_klass(v) }.is(class.as_value().0)
+        non_raising::header_klass_is(v, class.as_value().0)
     }
 
-    /// `Ok` unfrozen, and Ruby's own `FrozenError` frozen - the message
-    /// naming the receiver, `#receiver` set - returned, not raised. The
-    /// normal case, an unfrozen value, makes no call.
+    /// `Ok` unfrozen, and `FrozenError` frozen, returned rather than
+    /// raised: the check `rb_check_frozen` makes, and every mutator of
+    /// Ruby's C makes again.
+    ///
+    /// Not Ruby's own, which words its message with `inspect` - the
+    /// caller's Ruby, run on a path the layer holds to run none - so each
+    /// mutator of the layer checks with this first, and the C's own check
+    /// never finds a frozen value. The message names the value as
+    /// [`crate::describe::Describe`] does, without a call, and `#receiver`
+    /// is the value, as Ruby's (`Error::frozen`). An unfrozen value, the
+    /// normal case, makes no call.
     #[inline]
     fn check_frozen(self) -> Result<(), Error> {
-        crate::raw::check_frozen(self.as_value())
+        let v = self.as_value();
+        if !v.is_frozen() {
+            return Ok(());
+        }
+        Err(Error::frozen(v))
     }
 
     /// An instance of `class` or of a class deriving from it? Reads the
     /// ancestry, runs no Ruby (`rb_obj_is_kind_of`).
     #[inline]
     fn is_kind_of(self, class: impl ReprValue) -> bool {
-        obj_is_kind_of(self.as_value(), class.as_value())
-    }
-
-    /// The name of the value's class, for a message, written into `f` -
-    /// "Object" when the name cannot be made (an anonymous class's is a fresh
-    /// String, and so an allocation that can fail).
-    fn write_classname(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let v = self.as_value();
-        crate::describe::for_message(|| {
-            crate::raw::with_classname(v, |name| {
-                core::fmt::Display::fmt(&crate::msg::Lossy(name), &mut *f)
-            })
-        })
-        .unwrap_or_else(|| f.write_str("Object"))
+        ancestry::obj_is_kind_of(self.as_value(), class.as_value())
     }
 }
 
@@ -137,139 +166,117 @@ impl<T: ReprValue> AsSys for T {
     }
 }
 
-/// The value of a type `rb_type` names.
-#[inline]
-fn of_type(v: Value, t: ruby_value_type) -> bool {
-    non_raising::rb_type(v.0) == t
-}
-
-macro_rules! handle {
-    ($(#[$doc:meta])* $name:ident, $test:expr) => {
+/// A handle that holds `nupur_sys`'s proof of its kind (`$kind`), made by
+/// the one test `from_value` runs: the reads of `nupur_sys` that need the
+/// kind take the proof, so none tests it again.
+macro_rules! proven {
+    ($(#[$doc:meta])* $name:ident, $kind:ty) => {
         $(#[$doc])*
         #[derive(Clone, Copy)]
         #[repr(transparent)]
-        pub struct $name(Value);
+        pub struct $name($kind);
 
         impl $name {
             /// `v` as this type, or `None` when it is something else.
             #[inline]
             pub fn from_value(v: Value) -> Option<$name> {
-                let test: fn(Value) -> bool = $test;
-                test(v).then_some($name(v))
+                <$kind>::new(v.0).map($name)
             }
 
-            /// `v`, which the caller knows to be one: a value this layer
-            /// made as one, or a Ruby global of that kind.
-            #[inline]
+            /// The handle of a value `nupur_sys` proved to be of the kind.
+            #[inline(always)]
             #[allow(dead_code)]
-            pub(crate) fn from_known(v: Value) -> $name {
-                debug_assert!({
-                    let test: fn(Value) -> bool = $test;
-                    test(v)
-                });
-                $name(v)
+            pub(crate) fn from_proof(kind: $kind) -> $name {
+                $name(kind)
+            }
+
+            /// The proof of the kind, for `nupur_sys`'s reads.
+            #[inline(always)]
+            #[allow(dead_code)]
+            pub(crate) fn proof(self) -> $kind {
+                self.0
             }
         }
 
         impl ReprValue for $name {
             #[inline]
             fn as_value(self) -> Value {
-                self.0
+                Value(self.0.as_value())
             }
         }
     };
 }
 
-handle!(
+proven!(
     /// A String.
     RString,
-    |v| of_type(v, ruby_value_type::RUBY_T_STRING)
+    non_raising::Str
 );
-handle!(
+proven!(
     /// An Array.
     RArray,
-    |v| of_type(v, ruby_value_type::RUBY_T_ARRAY)
+    non_raising::Ary
 );
-handle!(
+proven!(
     /// A Hash.
     RHash,
-    |v| of_type(v, ruby_value_type::RUBY_T_HASH)
+    non_raising::Hsh
 );
-handle!(
+proven!(
     /// A Symbol, static or dynamic.
     Symbol,
-    |v| non_raising::symbol_p(v.0)
+    non_raising::Sym
 );
-handle!(
+proven!(
     /// An Integer: a Fixnum or a Bignum.
     Integer,
-    |v| non_raising::integer_type_p(v.0)
+    non_raising::Int
 );
-handle!(
+proven!(
     /// A Float.
     Float,
-    |v| non_raising::float_type_p(v.0)
+    non_raising::Flo
 );
-handle!(
+proven!(
     /// A Range (or an instance of a subclass).
     Range,
-    |v| v.is_kind_of(RClass::from_known(Value::from_sys(non_raising::rb_cRange(
-        v.0.ruby()
-    ))))
+    non_raising::Rng
 );
-handle!(
+proven!(
     /// A Class.
     RClass,
-    |v| of_type(v, ruby_value_type::RUBY_T_CLASS)
+    non_raising::Cls
 );
-handle!(
+proven!(
     /// A Module that is not a Class.
     RModule,
-    |v| of_type(v, ruby_value_type::RUBY_T_MODULE)
+    non_raising::Mdl
 );
-handle!(
+proven!(
     /// A Class deriving from `Exception`, for raising.
     ExceptionClass,
-    /* `rb_eException` read directly, not through `Ruby::exception_exception`:
-     * that is an `ExceptionClass::from_known`, whose debug assertion is this
-     * test, so a debug build would recurse without end. */
-    |v| of_type(v, ruby_value_type::RUBY_T_CLASS)
-        && class_inherits(v, Value::from_sys(non_raising::rb_eException(v.0.ruby())))
+    non_raising::Exc
 );
+
+impl ExceptionClass {
+    /// The Class it is: an exception class is a Class by its test.
+    #[inline]
+    pub(crate) fn as_class(self) -> RClass {
+        RClass(self.0.as_cls())
+    }
+}
 
 impl RString {
     /// The length in bytes.
     #[inline]
     pub fn len(self) -> usize {
-        // SAFETY: `self` is a live String.
-        unsafe { non_raising::rstring_len(self.0 .0) }
+        non_raising::string_len(self.0)
     }
 
     /// Empty?
     #[inline]
     pub fn is_empty(self) -> bool {
         self.len() == 0
-    }
-
-    /// The bytes, borrowed from the String.
-    ///
-    /// # Safety
-    /// The slice is good only while nothing can move, grow, shrink or free
-    /// the String's buffer: no Ruby code and no allocation may run while it
-    /// is held.
-    #[inline]
-    pub(crate) unsafe fn as_slice(&self) -> &[u8] {
-        // SAFETY: `self` is a live String; the caller's contract.
-        unsafe {
-            let (p, n) = (
-                non_raising::rstring_ptr(self.0 .0),
-                non_raising::rstring_len(self.0 .0),
-            );
-            if n == 0 || p.is_null() {
-                return &[];
-            }
-            core::slice::from_raw_parts(p as *const u8, n)
-        }
     }
 }
 
@@ -277,8 +284,7 @@ impl RArray {
     /// The length.
     #[inline]
     pub fn len(self) -> usize {
-        // SAFETY: `self` is a live Array.
-        unsafe { non_raising::rarray_len(self.0 .0) }
+        non_raising::array_len(self.0)
     }
 
     /// Empty?
@@ -287,17 +293,18 @@ impl RArray {
         self.len() == 0
     }
 
-    /// Element `i`, `nil` past the end: `rb_ary_entry`, which raises
-    /// nothing.
+    /// Element `i`, `nil` past the end: read inline (`RARRAY_AREF` after a
+    /// length check), raising nothing.
     #[inline]
     pub fn entry(self, i: usize) -> Value {
-        ary_entry(self, i)
+        non_raising::array_get(self.0, i)
+            .map_or_else(|| Value(self.0.as_value().ruby().qnil()), Value)
     }
 
-    /// The elements, read one at a time (`rb_ary_entry`), the length read
-    /// afresh before each.
+    /// The elements, read one at a time, the length read afresh before
+    /// each.
     pub fn each(self) -> impl Iterator<Item = Value> {
-        (0..).map_while(move |i: usize| (i < self.len()).then(|| ary_entry(self, i)))
+        (0..).map_while(move |i: usize| (i < self.len()).then(|| self.entry(i)))
     }
 }
 
@@ -305,8 +312,7 @@ impl RHash {
     /// The number of pairs.
     #[inline]
     pub fn len(self) -> usize {
-        // SAFETY: `self` is a live Hash.
-        unsafe { non_raising::rhash_size(self.0 .0) }
+        non_raising::hash_len(self.0)
     }
 
     /// Empty?
@@ -327,43 +333,11 @@ impl RHash {
     }
 }
 
-/// A Hash key Ruby hashes in C, and compares in C with a key of its own
-/// kind. A String is one only when its class is String itself
-/// (`plain_key`): Ruby takes the C path for two Strings only then, and
-/// calls `eql?` - the caller's Ruby - for a subclass's instance, so the
-/// lookup refuses one. A stored key of another kind whose hash collides is
-/// still compared by calling the lookup key's `eql?` ([`RHash::get`]), which
-/// is why the lookup returns `Result`.
-pub trait HashKey: ReprValue {}
-impl HashKey for Symbol {}
-impl HashKey for RString {}
-
-/// Whether `k` is a key Ruby hashes and compares in C: a Symbol, or a String
-/// whose class is String itself. Reads the header; runs no Ruby.
-#[inline]
-pub(crate) fn plain_key(k: Value) -> bool {
-    if Symbol::from_value(k).is_some() {
-        return true;
-    }
-    let string = RClass::from_known(Value::from_sys(non_raising::rb_cString(k.0.ruby())));
-    RString::from_value(k).is_some_and(|s| s.has_class(string))
-}
-
 impl Range {
     /// The first end, the last end and whether the last is excluded.
     #[inline]
     pub fn values(self) -> Result<(Value, Value, bool), Error> {
         crate::raw::range_values(self)
-    }
-
-    /// The part of a collection of `count` elements this Range selects, as
-    /// `Array#[]` reads one (`rb_range_beg_len`): the start and the length,
-    /// `None` for a start outside the collection, `RangeError` for a bound
-    /// too large, and a `TypeError` for an end that is not an Integer or
-    /// nil - whose `to_int` the C would run.
-    #[inline]
-    pub fn beg_len(self, count: usize) -> Result<Option<(usize, usize)>, Error> {
-        crate::raw::range_beg_len(self, count)
     }
 }
 
@@ -380,8 +354,7 @@ impl Float {
     /// As an `f64`.
     #[inline]
     pub fn to_f64(self) -> f64 {
-        // SAFETY: `self` is a live Float.
-        unsafe { non_raising::num2dbl(self.0 .0) }
+        non_raising::float_value(self.0)
     }
 }
 
@@ -410,45 +383,31 @@ pub enum Kind {
 }
 
 impl Value {
-    /// This value's [`Kind`]: one read of its type, no call.
-    #[inline]
+    /// This value's [`Kind`]: one read of its type, no call - nor a call of
+    /// this, which a writer asks of every value it writes.
+    #[inline(always)]
     pub fn kind(self) -> Kind {
-        use ruby_value_type as T;
-        match non_raising::rb_type(self.0) {
-            T::RUBY_T_NIL => Kind::Nil,
-            T::RUBY_T_TRUE => Kind::True,
-            T::RUBY_T_FALSE => Kind::False,
-            T::RUBY_T_FIXNUM => Kind::Fixnum(Integer(self)),
-            T::RUBY_T_BIGNUM => Kind::Bignum(Integer(self)),
-            T::RUBY_T_FLOAT => Kind::Float(Float(self)),
-            T::RUBY_T_STRING => Kind::String(RString(self)),
-            T::RUBY_T_SYMBOL => Kind::Symbol(Symbol(self)),
-            T::RUBY_T_ARRAY => Kind::Array(RArray(self)),
-            T::RUBY_T_HASH => Kind::Hash(RHash(self)),
-            _ => Kind::Other,
+        use nupur_sys::kind::Tagged as T;
+        match nupur_sys::kind::tagged(self.0) {
+            T::Nil => Kind::Nil,
+            T::True => Kind::True,
+            T::False => Kind::False,
+            T::Fixnum(n) => Kind::Fixnum(Integer::from_proof(n)),
+            T::Bignum(n) => Kind::Bignum(Integer::from_proof(n)),
+            T::Float(f) => Kind::Float(Float::from_proof(f)),
+            T::String(s) => Kind::String(RString::from_proof(s)),
+            T::Symbol(s) => Kind::Symbol(Symbol::from_proof(s)),
+            T::Array(a) => Kind::Array(RArray::from_proof(a)),
+            T::Hash(h) => Kind::Hash(RHash::from_proof(h)),
+            T::Other => Kind::Other,
         }
     }
 }
 
 /* ---- immediates and identity ---- */
 
-/// VALUE identity, for the several sites that compare two references.
+/// VALUE identity: [`ReprValue::is`], as a function of two values.
 #[inline]
 pub fn same_value(a: impl ReprValue, b: impl ReprValue) -> bool {
-    a.as_sys().is(b.as_sys())
-}
-
-/* ---- a C read that raises nothing (so it is not `raw`'s, which holds the
- * calls that can) ---- */
-
-/// `rb_ary_entry`: element `i`, `nil` past the end. Raises nothing.
-#[inline]
-pub(crate) fn ary_entry(a: RArray, i: usize) -> Value {
-    /* Converted, not cut: a `long` is 32 bits on Windows, where an index
-     * past one would wrap to an element that is there. No Array has one. */
-    let Ok(i) = i.try_into() else {
-        return Value::from_sys(a.as_sys().ruby().qnil());
-    };
-    // SAFETY: `a` is a live Array; the read is bounds-checked by Ruby.
-    Value::from_sys(unsafe { non_raising::rb_ary_entry(a.as_sys(), i) })
+    a.is(b)
 }

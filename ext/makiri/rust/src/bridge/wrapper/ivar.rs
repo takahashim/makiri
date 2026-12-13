@@ -4,13 +4,13 @@
 
 #![forbid(unsafe_code)]
 
-use crate::bridge::rb::{Error, HiddenId, Ruby};
+use crate::bridge::rb::{Error, OwnedId, Ruby};
 
 /// The name of a hidden ivar, interned by [`intern`](Self::intern) at
 /// `Init_makiri` and read by [`id`](Self::id) ever after.
 pub(in crate::bridge) struct HiddenIvar {
     name: &'static core::ffi::CStr,
-    id: std::sync::OnceLock<HiddenId>,
+    id: std::sync::OnceLock<OwnedId>,
 }
 
 impl HiddenIvar {
@@ -24,7 +24,7 @@ impl HiddenIvar {
     /// Intern the name; a second call keeps the first.
     pub(in crate::bridge) fn intern(&self, ruby: &Ruby) -> Result<(), Error> {
         if self.id.get().is_none() {
-            let _ = self.id.set(HiddenId::intern(ruby, self.name)?);
+            let _ = self.id.set(OwnedId::intern(ruby, self.name)?);
         }
         Ok(())
     }
@@ -35,7 +35,7 @@ impl HiddenIvar {
         reason = "`Init_makiri` interns every name before it defines a method that reads one; \
                   unset is a broken invariant, a panic the trampoline makes an InternalError"
     )]
-    pub(in crate::bridge) fn id(&self) -> HiddenId {
+    pub(in crate::bridge) fn id(&self) -> OwnedId {
         *self
             .id
             .get()

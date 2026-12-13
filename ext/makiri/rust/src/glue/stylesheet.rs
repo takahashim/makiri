@@ -171,6 +171,14 @@ fn parse_stylesheet(ruby: &Ruby, text: Value) -> Result<RArray, Error> {
 }
 
 /// `Makiri::Lexbor::CSS.parse_stylesheet`. From `Init_makiri`.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 pub fn init_lexbor_css(ruby: &Ruby) -> Result<(), Error> {
     let lexbor = MOD_LEXBOR.defined(ruby)?;
     let css = ruby.module_new()?;

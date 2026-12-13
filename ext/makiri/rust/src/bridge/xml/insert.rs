@@ -25,7 +25,7 @@ struct Adoption<'a> {
     /// rather than after the copy is in the target arena.
     sdoc: XmlWrite<'a>,
     /// The source's Document, whose tree version the removal bumps.
-    src_document: Value,
+    src_document: &'a DocHandle,
     src: NodeId,
     /// The target arena's high-water mark from before the copy, so a copy
     /// the placement refuses is taken back out rather than left in the
@@ -52,9 +52,9 @@ impl Adoption<'_> {
     /// with this.
     fn finish(mut self) {
         let sdoc = &mut *self.sdoc;
-        /* Invalidated and recorded before the removal (`record_edit`). */
+        /* Invalidated and recorded before the removal (`record_edit_in`). */
         sdoc.invalidate_name_index();
-        record_edit(self.src_document, EditKind::ChildList);
+        record_edit_in(self.src_document, EditKind::ChildList);
         if sdoc.type_(self.src) == Some(ArenaKind::DocumentFragment) {
             while let Some(c) = sdoc.first_child(self.src) {
                 remove_node(sdoc, c);
@@ -94,7 +94,7 @@ pub fn insert(
         /* An adoption writes the source too, so it is taken for the edit
          * BEFORE the copy is made ([`Adoption::sdoc`]). Nothing between here
          * and the release runs Ruby. */
-        source = doc_known(src_document);
+        source = doc_known(src_document)?;
         let sdoc = xml_write(&source)?;
         let (mark, copied) = {
             /* Two distinct arenas (the documents differ): the target
@@ -107,7 +107,7 @@ pub fn insert(
             copy,
             Some(Adoption {
                 sdoc,
-                src_document,
+                src_document: &source,
                 src,
                 mark,
             }),
@@ -137,7 +137,7 @@ pub fn insert(
     if let Some(a) = adoption {
         a.finish(); /* the source's write ends with it */
         /* The receiver's document grew by the copy. */
-        crate::bridge::wrapper::account_growth(ruby, target_doc);
+        crate::bridge::wrapper::account_growth(ruby, target_doc)?;
     }
     wrap_xml_node(ruby, node, this.document())
 }
@@ -164,7 +164,7 @@ fn incoming_ref(ruby: &Ruby, arg: Value) -> Result<(NodeId, Value), Error> {
      * held to the same rule; a child with no wrapper cannot have been frozen,
      * so only the node table is asked (`check_node_frozen`). */
     arg.check_frozen()?;
-    let handle = doc_known(document);
+    let handle = doc_known(document)?;
     let doc = xml_read(&handle)?;
     if doc.type_(id) == Some(ArenaKind::DocumentFragment) {
         core::iter::successors(doc.first_child(id), |&c| doc.next(c))
@@ -189,9 +189,9 @@ pub fn import_copy(
             let (src, src_document) = xml_node_ref(ruby, node_v)?;
             let copied = if crate::bridge::ruby::same_value(src_document, rb_self) {
                 /* Same arena: the single-`&mut` clone path. */
-                clone_node(&mut *xml_write(&doc_known(rb_self))?, src, deep)
+                clone_node(&mut *xml_write(&doc_known(rb_self)?)?, src, deep)
             } else {
-                let (target, source) = (doc_known(rb_self), doc_known(src_document));
+                let (target, source) = (doc_known(rb_self)?, doc_known(src_document)?);
                 let mut dst = xml_write(&target)?;
                 let read = xml_read(&source)?;
                 copy_node_from(&mut dst, &read, src, deep)
@@ -203,7 +203,7 @@ pub fn import_copy(
              * receiver's arena, another document. */
             let copied = with_arg_node(ruby, node_v, |src| {
                 Ok::<_, Error>(cross_html_to_xml(
-                    &mut *xml_write(&doc_known(rb_self))?,
+                    &mut *xml_write(&doc_known(rb_self)?)?,
                     src,
                     deep,
                 ))
@@ -218,6 +218,6 @@ pub fn import_copy(
     };
     /* A copy grows the arena with no edit after it: reported after the loan
      * (it may run a collection; the copy is a bare node of the arena). */
-    crate::bridge::wrapper::account_growth(ruby, rb_self);
+    crate::bridge::wrapper::account_growth(ruby, rb_self)?;
     Ok(copy)
 }

@@ -84,12 +84,12 @@ exported! { ExceptionClass:
 ///
 /// False in a normal build, so `rake oom`'s harness fails loudly on the wrong
 /// build instead of sweeping nothing.
-fn alloc_inject_p() -> bool {
+fn alloc_inject_p(_: &Ruby) -> bool {
     cfg!(feature = "alloc-inject")
 }
 
 /// `Makiri.__alloc_inject(n)` - arm "the nth core allocation fails once".
-fn alloc_inject(nth: Value) -> Result<(), Error> {
+fn alloc_inject(_: &Ruby, nth: Value) -> Result<(), Error> {
     let nth = crate::bridge::ruby::integer_arg(nth)?.to_i64()?;
     #[cfg(feature = "alloc-inject")]
     {
@@ -108,7 +108,7 @@ fn alloc_inject(nth: Value) -> Result<(), Error> {
 
 /// `Makiri.__alloc_inject_calls` - how many core allocations a workload
 /// attempted, armed or not, so the sweep can size itself from a disarmed run.
-fn alloc_inject_calls() -> Result<u64, Error> {
+fn alloc_inject_calls(_: &Ruby) -> Result<u64, Error> {
     #[cfg(feature = "alloc-inject")]
     {
         Ok(falloc::alloc_inject_call_count())
@@ -125,7 +125,7 @@ fn alloc_inject_calls() -> Result<u64, Error> {
 /// `Makiri.__raise_inject(n)` - arm "the nth raising C call raises
 /// `NoMemoryError` in place of its allocation" (`nupur::raw`'s allocating
 /// wrappers; `script/check_raise_injection.rb`).
-fn raise_inject(nth: Value) -> Result<(), Error> {
+fn raise_inject(_: &Ruby, nth: Value) -> Result<(), Error> {
     let nth = crate::bridge::ruby::integer_arg(nth)?.to_i64()?;
     #[cfg(feature = "alloc-inject")]
     {
@@ -144,7 +144,7 @@ fn raise_inject(nth: Value) -> Result<(), Error> {
 
 /// `Makiri.__raise_inject_calls` - how many raising C calls a workload made,
 /// armed or not, so the sweep can size itself from a disarmed run.
-fn raise_inject_calls() -> Result<u64, Error> {
+fn raise_inject_calls(_: &Ruby) -> Result<u64, Error> {
     #[cfg(feature = "alloc-inject")]
     {
         Ok(falloc::raise_inject_call_count())
@@ -161,14 +161,14 @@ fn raise_inject_calls() -> Result<u64, Error> {
 /// `Makiri.__debug_assertions?` - whether this extension was built with
 /// `debug_assertions` (a dev-profile build, `MAKIRI_CARGO_PROFILE=dev`), so
 /// `rake debug` can refuse a run whose `debug_assert!`s are compiled out.
-fn debug_assertions_p() -> bool {
+fn debug_assertions_p(_: &Ruby) -> bool {
     cfg!(debug_assertions)
 }
 
 /// `Makiri.__borrowed?(doc)` - whether `doc`'s content is borrowed, which
 /// between Ruby calls it never is: what the raise sweep checks after each
 /// injected raise. Any build.
-fn borrowed_p(doc: Value) -> Result<bool, Error> {
+fn borrowed_p(_: &Ruby, doc: Value) -> Result<bool, Error> {
     crate::bridge::wrapper::document_borrowed(doc)
 }
 
@@ -287,6 +287,14 @@ fn xml_decode(ruby: &Ruby, str: Value) -> Result<Value, Error> {
 /// Definition and registration were separate, so a forgotten `slot.set` was
 /// found only later as a "read before Init_makiri"; here the class cannot exist
 /// without its handle.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 fn define_into(
     ruby: &Ruby,
     under: RModule,
@@ -308,22 +316,19 @@ fn seal_leaves(methods: RModule, leaves: &[DataClass]) -> Result<(), Error> {
     Ok(())
 }
 
-/// What Ruby calls when it loads `makiri.bundle`: `Init_<basename>`, so the
-/// name is load-bearing - and the crate's one `#[no_mangle]` item, which is
-/// what keeps every other name out of the export table (`rake symbols`).
-///
-/// [`check`]'s refusal is raised as a `LoadError`. Whatever stops [`init`]
-/// half-way - an error, a panic, a `throw` - is raised (or resumed) as it
-/// is, and every method already defined refuses to run from then on: an
-/// extension that stopped half-way through defining itself must not be used
-/// (`run_init`).
-#[allow(non_snake_case, unsafe_code)]
-#[no_mangle]
-pub extern "C" fn Init_makiri() {
-    // SAFETY: this is the `Init_` function Ruby calls, on its thread with the
-    // GVL held.
-    unsafe { crate::bridge::rb::method::run_init(check, init) };
-}
+// What Ruby calls when it loads `makiri.bundle`: `Init_<basename>`, so the
+// name is load-bearing - and the crate's one `#[no_mangle]` item, which is
+// what keeps every other name out of the export table (`rake symbols`).
+//
+// [`check`]'s refusal is raised as a `LoadError`. Whatever stops [`init`]
+// half-way - an error, a panic, a `throw` - is raised (or resumed) as it
+// is, and every method already defined refuses to run from then on: an
+// extension that stopped half-way through defining itself must not be used
+// (`run_init`).
+//
+// Made by `nupur::init!`, which writes the function and the one `unsafe`
+// that states Ruby calls it holding the GVL: nothing here can name it.
+nupur::init!(Init_makiri, check, init);
 
 /// Before anything touches the interpreter's structs: a binary built for
 /// another Ruby misreads them (`nupur::abi::check_running_api`). Its refusal is a
@@ -341,6 +346,14 @@ fn check(ruby: &Ruby) -> Result<(), Error> {
     crate::nupur::abi::check_undefined(ruby, &["Makiri", "Node"])
 }
 
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 fn init(ruby: &Ruby) -> Result<(), Error> {
     #[cfg(makiri_no_unwind)]
     crate::no_unwind::self_test();

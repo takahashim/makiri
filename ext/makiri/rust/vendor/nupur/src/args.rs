@@ -194,6 +194,13 @@ pub fn arity_error(given: usize, min: usize, max: Option<usize>) -> Error {
 
 /* ---- keywords ---- */
 
+/// A keyword's name, interned once and kept: `static GVL: Keyword =
+/// Keyword::new(c"gvl");`, declared to [`Kwargs::only`] and read with
+/// [`Known::value`]. Interning a name is most of what reading a keyword by
+/// it costs, so a name is a static rather than a `&str` made into a Symbol
+/// on each read.
+pub type Keyword = crate::rb::call::IdConst;
+
 /// A method's keywords, before it has said which it takes. They are read
 /// only through [`only`](Self::only), which refuses any other - as Ruby
 /// refuses a keyword a method does not declare - and answers the [`Known`]
@@ -210,11 +217,13 @@ pub struct Kwargs(Option<RHash>);
 
 /// The keywords of a method that has declared the ones it takes
 /// ([`Kwargs::only`]): every keyword given is one of them, and only they
-/// can be read.
+/// can be read. Each value was found as the keywords were checked, so a
+/// read looks nothing up; they are kept where the method's frame keeps
+/// this, which the GC's stack scan sees.
 #[derive(Clone, Copy)]
-pub struct Known {
-    h: Option<RHash>,
-    names: &'static [&'static str],
+pub struct Known<const K: usize> {
+    names: [&'static Keyword; K],
+    values: [Option<Value>; K],
 }
 
 impl Kwargs {
@@ -238,14 +247,28 @@ impl Kwargs {
     ///
     /// Each key is compared with the names' Symbols by identity, so the
     /// check copies nothing and calls none of the key's methods (`eql?`).
-    pub fn only(self, ruby: &Ruby, names: &'static [&'static str]) -> Result<Known, Error> {
+    pub fn only<const K: usize>(
+        self,
+        ruby: &Ruby,
+        names: [&'static Keyword; K],
+    ) -> Result<Known<K>, Error> {
+        let mut values = [None; K];
         let Some(h) = self.0.filter(|h| !h.is_empty()) else {
-            return Ok(Known { h: None, names });
+            return Ok(Known { names, values });
         };
-        crate::hash::hash_foreach(h, |k, _| {
-            for name in names {
-                let sym = crate::build::symbol(ruby, name)?;
-                if crate::rb::value::same_value(k, sym.as_value()) {
+        /* Each name's Symbol is made once a call, by the first key that
+         * asks for it, and kept on this frame, where the GC sees it: a
+         * call with several keywords would otherwise make every name's for
+         * each of them, a protected call a time. */
+        let mut syms: [Option<crate::rb::Symbol>; K] = [None; K];
+        crate::hash::hash_foreach(h, |k, v| {
+            for ((name, sym), value) in names.iter().zip(&mut syms).zip(&mut values) {
+                let sym = match *sym {
+                    Some(sym) => sym,
+                    None => *sym.insert(name.symbol(ruby)?),
+                };
+                if k.is(sym) {
+                    *value = Some(v);
                     return Ok(());
                 }
             }
@@ -254,7 +277,7 @@ impl Kwargs {
                 crate::describe::Describe(k)
             )))
         })?;
-        Ok(Known { h: Some(h), names })
+        Ok(Known { names, values })
     }
 
     /// Keyword `name`, and the OTHER keywords as a fresh Hash (`None` when none
@@ -267,20 +290,20 @@ impl Kwargs {
     pub fn split_off(
         self,
         ruby: &Ruby,
-        name: &str,
+        name: &Keyword,
     ) -> Result<(Option<Value>, Option<RHash>), Error> {
         /* No keywords is the common call: answer it without a symbol or a Hash. */
         let Some(h) = self.0.filter(|h| !h.is_empty()) else {
             return Ok((None, None));
         };
-        let sym = crate::build::symbol(ruby, name)?;
+        let sym = name.symbol(ruby)?;
         let taken = h.get(sym)?.filter(|v: &Value| !v.is_nil());
         let sym = sym.as_value();
         /* Made on the first key that stays, so a call passing only `name`
          * allocates no Hash either. */
         let mut rest: Option<RHash> = None;
         crate::hash::hash_foreach(h, |k, v| {
-            if !crate::rb::value::same_value(k, sym) {
+            if !k.is(sym) {
                 let into = match rest {
                     Some(h) => h,
                     None => *rest.insert(crate::build::hash(ruby)?),
@@ -293,26 +316,43 @@ impl Kwargs {
     }
 }
 
-impl Known {
+impl<const K: usize> Known<K> {
     /// Keyword `name`, or `None` when it is absent or `nil`. `name` must be
-    /// one [`Kwargs::only`] was given: reading another is the method's own
-    /// mistake, and an internal error rather than a quiet `None`.
-    pub fn value(self, ruby: &Ruby, name: &str) -> Result<Option<Value>, Error> {
-        if !self.names.contains(&name) {
-            return Err(crate::rb::error::internal_error(format_args!(
-                "the keyword {name} was read but not declared"
-            )));
-        }
-        let Some(h) = self.h else {
-            return Ok(None);
+    /// one [`Kwargs::only`] was given - the same static: reading another is
+    /// the method's own mistake, and an internal error rather than a quiet
+    /// `None`. Two statics of one name are one keyword, read alike.
+    #[inline]
+    pub fn value(&self, name: &'static Keyword) -> Result<Option<Value>, Error> {
+        let Some(i) = self.names.iter().position(|n| core::ptr::eq(*n, name)) else {
+            return Err(undeclared(name));
         };
-        Ok(h.get(crate::build::symbol(ruby, name)?)?
-            .filter(|v: &Value| !v.is_nil()))
+        /* `only` filled the first slot of the name's Symbol: a name
+         * declared twice is read from there. */
+        let first = self
+            .names
+            .iter()
+            .take(i)
+            .position(|n| n.name() == name.name());
+        match self.values.get(first.unwrap_or(i)) {
+            Some(value) => Ok(value.filter(|v: &Value| !v.is_nil())),
+            None => Err(undeclared(name)),
+        }
     }
 
     /// Keyword `name`, read for truthiness: absent and `nil` are false, any
     /// other value - `0` included, this being Ruby - true.
-    pub fn flag(self, ruby: &Ruby, name: &str) -> Result<bool, Error> {
-        Ok(self.value(ruby, name)?.is_some_and(|v| v.to_bool()))
+    #[inline]
+    pub fn flag(&self, name: &'static Keyword) -> Result<bool, Error> {
+        Ok(self.value(name)?.is_some_and(|v| v.to_bool()))
     }
+}
+
+/// The internal error of a keyword read that [`Kwargs::only`] was not told
+/// of: the method's own mistake.
+#[cold]
+fn undeclared(name: &Keyword) -> Error {
+    crate::rb::error::internal_error(format_args!(
+        "the keyword {} was read but not declared",
+        crate::msg::Lossy(name.name().to_bytes())
+    ))
 }

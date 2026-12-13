@@ -4,8 +4,8 @@ Nupur is a Ruby binding layer for extensions written in Rust. It gives the
 extension a safe API over Ruby's C: Ruby values and their class-checked
 handles, exceptions, method trampolines, TypedData, the GVL, and a wrapper
 for every C call that can raise. Every `unsafe` that talks to Ruby is in
-Nupur or in the crate under it, but one: the extension's `Init_`, which hands
-its definitions to `run_init`.
+Nupur or in the crate under it: the extension's `Init_` is made by
+`nupur::init!`, so an extension can `forbid(unsafe_code)`.
 
 ### The layers, from the top:
 
@@ -38,7 +38,7 @@ that breaks one does not compile. `src/lib.rs` states each in full.
     `throw`), and `Init_` raises its `fatal`, once every Rust frame of the
     method has returned;
   - `rb_gc_mark`, in a wrapped object's mark callback
-    (`nupur_sys::non_raising::gc_mark_in_dmark`), can raise `NoMemoryError`
+    (`nupur_sys::data_type::Marking::mark`), can raise `NoMemoryError`
     when Ruby's mark stack cannot grow. The callback holds nothing that
     needs cleanup, and every C extension's mark function takes the same
     risk.
@@ -51,14 +51,30 @@ that breaks one does not compile. `src/lib.rs` states each in full.
   that it is held: the Ruby value it is about (`nupur_sys::value::Value`,
   which Nupur's `Value` holds), or, where there is none, the token `Ruby`.
   Neither is `Send`, so neither can enter a body run with the GVL released.
-  A value is made only inside `nupur_sys`; a token only by `rb::method`'s
-  private `entry_token`, which only the entries Ruby calls use.
+  A value is made only inside `nupur_sys`; a token only by
+  `nupur_sys::entry`, at the entries Ruby calls: a method's trampoline,
+  which is `nupur_sys`'s own and which no Rust code can call, and `Init_`.
+- **A call the C would get wrong on a value's state is refused by its
+  wrapper.** A frozen object (whose `FrozenError` the C words with the
+  caller's `inspect`), a Hash key whose `#hash` would run the caller's Ruby, a
+  hidden object (no class): the `nupur_sys` wrapper checks it itself, inside
+  the protection, and answers `Refused`, so neither a caller nor another
+  path to the call (the machine's) can leave the check out.
+- **An object hidden from Ruby is shown once, as what it was.**
+  `nupur_sys::hidden::Hidden` is made by hiding an object nothing else
+  holds, keeps the class it took, is not `Copy`, and is consumed by
+  `reveal`, which gives that class back; `rb_obj_reveal` is private to
+  `nupur_sys`, so nothing else shows an object. A hidden Hash is the one
+  `rb_hash_bulk_insert` may fill without checks.
+  A String made with its bytes unwritten is a `nupur_sys::unfilled::UnfilledStr`:
+  hidden from its making, written front to back by `push`, and shown only
+  once every byte is.
 - **The GC sees every Ruby value a wrapped object keeps.** The GC cannot
   see into a wrapped object's Rust data, so a value the object keeps alive
   (a node keeps its document, say) must be reported by its mark callback.
-  Nupur keeps such values in slots (`nupur_sys::value::Root`), never in the
-  Rust data, and marks them itself: an extension writes no mark function,
-  so it cannot forget one.
+  Nupur keeps such values in slots (`nupur_sys`'s `Root`, which it never
+  hands out), never in the Rust data, and marks them itself: an extension
+  writes no mark function, so it cannot forget one.
 - **A wrapped object outlives the borrow of its data.** The data is reached
   only through a `typed::Typed` handle, which keeps the object alive until
   the last borrow ends.
@@ -78,6 +94,9 @@ that breaks one does not compile. `src/lib.rs` states each in full.
     - Already-shareable values in its slots
     - Freezing the object upon creation (handled automatically)
 
+  A hidden ivar of an object every Ractor shares, such as a class, takes only
+  a shareable value (`rb::object::ivar_set`).
+
 ### What the types do not hold
 
 Some rules cannot be types. The lints in `lints/nupur_lints` hold these,
@@ -86,13 +105,32 @@ itself:
 
 - **That a token is made only where Ruby calls in.** That Ruby called the
   code, holding the GVL, is a fact about the caller, which no type states.
-  `gvl_token_outside_entry` keeps the trampolines and `run_init` to where
-  Ruby calls them, and `nupur_sys`'s maker (`Ruby::assume_gvl`) to
-  `entry_token`.
+  A method's trampoline is `nupur_sys`'s, private, so only Ruby calls it;
+  `gvl_token_outside_entry` keeps `run_init` to the expansion of `init!`,
+  the `Init_*` Ruby calls, and `nupur_sys::entry::run_init` to nupur's.
 - **That a Ruby value stays where the GC's stack scan sees it.** A value is
   `Copy`, and no type can refuse one in a `Vec` or a `Box`, whose contents
   the scan does not see. `ruby_value_on_heap` reads the types of bindings,
   fields, statics and expressions to find one.
+- **That the caller's Ruby runs only where it is asked.** The wrappers that
+  run it - a method call, a yield, the hooks a definition runs
+  (`inherited`, `method_added`, `const_added`), an encoding loaded by name,
+  the interrupts due on the thread - are one module,
+  `nupur_sys::raising::runs_ruby`. `runs_callers_ruby` names every call of
+  one and of the layer's functions over them; each is an `allow` stating why
+  (an extension's `init` allows its definitions once).
+- **That no guard is held across such a call.** The caller's Ruby may call
+  back into the extension and take a borrow or a lock again, which panics
+  or deadlocks. `guard_across_ruby` reports a `RefCell` borrow, a `Mutex` or
+  `RwLock` guard, or a type the extension names (`guard_types` in
+  `dylint.toml`), live at one.
+- **That a raise skips no destructor.** A raise inside a protected call
+  `longjmp`s out of its closure, so a value with a destructor made there
+  is never dropped: undefined behaviour, not a leak alone. No type can
+  refuse one, so `nupur_sys::protect::call` is `unsafe`, and
+  `drop_in_protected_call` reports such a value made in a closure the
+  layer passes to it or in a function taking its token (`&Protected`), and
+  a call passed what it cannot read.
 - **That `nupur_sys`'s own code keeps the layer's rules.** It is the one
   crate that can name rb-sys, so inside it the raise, GVL and integer rules
   are lints (`raising_call_outside_protect`, `ffi_without_gvl_proof`,
@@ -108,7 +146,7 @@ them and what checks each. Read it before using the layer.
 
 A method is a Rust function that takes the GVL's token (`&Ruby`) and returns
 its value, or a `Result` of it; the `method!` / `function!` macros wrap it in
-a trampoline. `Init_` hands two functions to `run_init`: a check of the
+a trampoline. `init!` makes `Init_`, which runs two functions: a check of the
 running Ruby, whose refusal is a `LoadError`, and the definitions. This is a
 trimmed copy of the test extension in the repository's `test/ext/src/lib.rs`:
 
@@ -136,12 +174,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     Ok(())
 }
 
-#[no_mangle]
-#[allow(non_snake_case)]
-pub extern "C" fn Init_nupur_test() {
-    // SAFETY: Ruby calls `Init_nupur_test` on its thread, with the GVL held.
-    unsafe { nupur::rb::method::run_init(check, init) };
-}
+nupur::init!(Init_nupur_test, check, init);
 ```
 
 The test extension also wraps an object with a slot (`TypedType`, `Birth`),
@@ -150,10 +183,11 @@ a body with the GVL released.
 
 Three things an extension's own build needs to know:
 
-- `rb::Error` holds its message inline (256 bytes), so that making one
-  allocates nothing, which puts every `Result<_, Error>` past clippy's
-  default for `result_large_err`. Set `large-error-threshold = 288` in the
-  extension's `clippy.toml`.
+- `rb::Error` is small (48 bytes), so a `Result<_, Error>` needs no
+  `large-error-threshold` in the extension's `clippy.toml`. An error with a
+  fixed message allocates nothing; a formatted message's bytes are kept on
+  Rust's heap, by an allocation that may fail - and then the error is a
+  `NoMemoryError` in the other's place, never an abort.
 - The profile builds with `panic = "unwind"`, as Nupur's test extension
   does; with `abort`, a panic in a method would kill the host instead of
   reaching Ruby as the internal error. A dependency's profile does not
@@ -194,7 +228,7 @@ Where the two differ on safety:
 | Arguments | Converted with `to_str` / `to_int`, Ruby code the caller can redefine | Not converted: a method takes `Value` and checks the type; a method taking `RString` or `i64` does not compile |
 | Ruby values in a wrapped object | The user writes the mark function; a value can sit in a `Vec` or a field (`BoxValue` exists for the heap) | Fixed slots, written once and marked by Nupur; a payload holds no Ruby value, and a lint refuses one on the heap |
 | Borrowing a wrapped object's data | A borrowed `&T` could outlive its `Value`, which the optimizer had dropped, and point at freed memory (Magnus #131, #101) | Borrowed through a `Typed` handle that keeps the object visible to the GC until the last borrow ends |
-| A String's bytes | `RString::as_slice` lends them | Only copied out, never lent |
+| A String's bytes | `RString::as_slice` lends them, to be held while Ruby runs | Copied out, or lent to a closure only while nothing can change them: the closure is `Send` and so runs no Ruby, or the String is frozen or locked for the call; the slice is made in `nupur_sys` alone |
 | The GVL | `Ruby::get()`, checked at run time | A Ruby value proves it, or a token where there is none; the token is made only where Ruby calls in, and neither is `Send`, so neither enters a GVL-released body |
 | Raw `VALUE`s | Available with its `rb-sys` feature (`AsRawValue`, `FromRawValue`) | Not reachable from Nupur: `nupur_sys` re-exports no `VALUE` |
 
@@ -213,9 +247,10 @@ release into its own tree and builds it as a path crate.
 | `typed` | TypedData: wrapping a Rust payload as a Ruby object, its slots and GC callbacks, memory reported to the GC |
 | `gvl` | Running a body with the GVL released (`without_gvl`), or one that stops when Ruby asks for the thread back (`without_gvl_cancellable`, its body asking a `Cancel`, and run again when the ask delivered nothing) |
 | `build` | Building Arrays, Hashes, numbers, Symbols and UTF-8 Strings |
+| `machine` | Building many of them in one protected call, from a program of steps (`Machine`, `Program`, `Op`): for a parser of a data format. Unstable, and only with the `machine` feature |
 | `string`, `encoding`, `utf8_copy` | Reading Strings by copying, as checked UTF-8 (`read_utf8`) or as bytes (`read_bytes`); making UTF-8 Strings, of text marked valid (`utf8_str`, which takes a `&str`) or of bytes the caller holds to be UTF-8 (`utf8_str_trusting`), and ASCII-8BIT ones (`binary_str`); encodings |
 | `args`, `hash` | Reading a method's arguments, and its keywords once it has declared them (`Kwargs::only`, any other refused); walking a Hash |
-| `describe`, `msg` | Writing Ruby values into an exception message without a call or an allocation |
+| `describe`, `msg` | Writing Ruby values into an exception message without a call, in a buffer on the stack |
 | `abi` | What the binary assumes of the running Ruby, and the load-time checks of it |
 | `caught`, `no_unwind` | Catching a panic at a C boundary; the bodies that must not unwind |
 | `stack`, `table`, `inject` | The native-stack check, a private integer-keyed table, the OOM-injection hooks |
@@ -226,29 +261,47 @@ release into its own tree and builds it as a path crate.
 | `nupur_sys` | What it holds |
 | --- | --- |
 | `protect` | `rb_protect`'s thunk, the `Protected` token, `$!`, a pending non-local exit |
-| `raising` | The C calls that can raise, each taking `&Protected` |
-| `non_raising` | The C calls that raise nothing, each taking a value or the token (some read, some write or release the GVL) |
-| `value` | `Value`, the token `Ruby`, a slot's `Root` |
-| `data_type` | A TypedData type's `rb_data_type_t` and its flags (`DataFlags`) |
+| `raising` | The C calls that can raise, each taking `&Protected`, by how a call's precondition is held: `total` (the types are all of it), `guarded` (the wrapper checks a state and answers `Refused`), `runs_ruby` (the caller's Ruby runs) and `contract` (`unsafe`, crate-private: each called by the one type that holds its contract) |
+| `non_raising` | The C calls that raise nothing, each taking a value or the token, by what each is about: the token's own calls, a heap object's header, a value's kind (`reads`, `inline`), encodings, the class globals, GC callbacks |
+| `kind` | The kinds of a value (`Str`, `Ary`, `Cls`, ...), proved once, and `Id`, `Enc` |
+| `state` | `Refused`: why a wrapper did not make its call |
+| `hidden` | `Hidden`, an object hidden from Ruby until it is shown once; `Table`, a Hash hidden for good |
+| `typed` | TypedData objects whole: the payload's envelope and slots, the GC callbacks, `DataCls`, the one way an object is made (`TypedKind`, `EmbeddedKind`) and the handles its data is read through (`Obj`, `Fresh`, `HiddenObj`) |
+| `value` | `Value`, the token `Ruby` (a slot's `Root` is crate-private: a slot is read through `typed::Obj`) |
+| `bytes` | A String's bytes lent to a closure while nothing can change them: no Ruby in the closure (`with_bytes`), a frozen String (`with_frozen_bytes`), or a locked one (`LockedStr::lend`); the one place a slice of a String is made |
+| `rooted` | Values kept for the rest of the process as GC roots (`Rooted`), of a kind every Ractor may read (`Shareable`: a class or a module) |
+| `ivar` | The names of hidden instance variables, checked as they are interned (`HiddenIvar`, `OwnedIvar`) |
+| `unfilled` | `UnfilledStr`, a UTF-8 String written front to back while hidden, and shown only once every byte is written |
+| `value_stack` | A machine's stack of values (`Stack`, `Frame`): a small buffer on the native stack, then a hidden Array of its own |
+| `c_args` | What a C call takes as a pointer and a length: values, bytes, a name, a method's trampoline (`MethodFn`) |
+| `data_type` | A TypedData type's `rb_data_type_t`, its flags and callback table, for `typed` |
+| `entry` | The entries Ruby calls: a method's trampolines (`Fixed`, `Argv`) and the `Init_` body (`run_init`), the one place the GVL's token is made and a failure raised |
 | `int` | The conversions between C's integers and Rust's widths |
 | `no_unwind` | The guard of each body that must not unwind (Nupur re-exports it) |
 
 ## Features and dependencies
 
-Nupur depends on `nupur_sys` alone, and `nupur_sys` on rb-sys alone. The one
-feature, `alloc-inject`, compiles in the OOM-injection hooks; the extension's
-own `alloc-inject` turns it on, and it turns on `nupur_sys`'s. rb-sys is used
-without `link-ruby`, since the extension is loaded into a Ruby that already
-provides the `rb_*` symbols.
+Nupur depends on `nupur_sys` alone, and `nupur_sys` on rb-sys alone. rb-sys
+is used without `link-ruby`, since the extension is loaded into a Ruby that
+already provides the `rb_*` symbols. Two features, both off unless the
+extension asks:
+
+- `alloc-inject` compiles in the OOM-injection hooks; the extension's own
+  `alloc-inject` turns it on, and it turns on `nupur_sys`'s.
+- `machine` compiles in the `machine` module. It is unstable: one extension
+  uses it so far (a JSON parser), which is too few to hold its steps to be
+  any parser's, so it may change in any release, patch releases included,
+  or be removed. The layer's checks run with it on.
 
 ## Tests
 
 ```bash
-cargo test -p nupur -p nupur_sys
+cargo test -p nupur -p nupur_sys --all-features
 bundle exec rake nupur:spec
 bundle exec rake no_unwind
 bundle exec rake unsafe:boundaries
 bundle exec rake oom
+bundle exec rake miri    # nightly, with the miri component
 ```
 
 `rake nupur:spec` builds the test extension (the repository's `test/ext`, a few methods over
@@ -268,6 +321,11 @@ links it, so a dev build first checks that it links every site the layer
 declares. `rake unsafe:boundaries` holds each file's count of `unsafe` and its
 `#![forbid(unsafe_code)]` to the tables in `script/check_unsafe_boundaries.rb`
 (`rake unsafe:fix` rewrites them). CI runs both on Linux.
+
+`rake miri` runs the code with `unsafe` that needs no Ruby under Miri, which
+reports undefined behaviour a run on hardware passes over: the checked
+UTF-8 copy, and a machine's stack (`nupur_sys::value_stack`), whose tests
+put a heap buffer that moves on every growth in place of the Array.
 
 `rake oom` is the layer's OOM sweep. It builds the test extension with
 `alloc-inject` in a build directory of its own and fails each allocating C

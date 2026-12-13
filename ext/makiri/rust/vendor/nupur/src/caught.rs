@@ -69,6 +69,13 @@ impl PanicLatch {
         }
     }
 
+    /// Where a panic caught elsewhere is kept: `nupur_sys`' Hash walk
+    /// catches its visit's in its own callback, and puts it here.
+    #[inline(always)]
+    pub(crate) fn slot(&mut self) -> &mut Option<Box<dyn Any + Send + 'static>> {
+        &mut self.0
+    }
+
     /// Re-raise the latched panic, if there is one.
     ///
     /// Call this only where no C frame is left on the stack - that is the whole

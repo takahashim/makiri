@@ -79,7 +79,7 @@ impl<'a> HtmlEdit<'a> {
     /// checks first so a frozen receiver is reported ahead of a bad argument. It takes the token, so a caller cannot reach for the
     /// document a second time after running Ruby.
     ///
-    /// It counts as a change to a child list ([`record_edit`]); an
+    /// It counts as a change to a child list ([`record_edit_in`]); an
     /// attribute edit takes [`HtmlEdit::with_attributes`] instead, and a
     /// character-data edit [`HtmlEdit::with_data`].
     pub fn with_tree<R>(
@@ -91,7 +91,7 @@ impl<'a> HtmlEdit<'a> {
 
     /// [`HtmlEdit::with_tree`] for an edit of ATTRIBUTES only - an element's,
     /// or an Attr node's value - which changes no child list: it counts
-    /// towards the attribute version ([`record_edit`]) instead of the tree
+    /// towards the attribute version ([`record_edit_in`]) instead of the tree
     /// version.
     pub fn with_attributes<R>(
         self,

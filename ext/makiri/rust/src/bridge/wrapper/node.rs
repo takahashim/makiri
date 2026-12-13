@@ -167,7 +167,10 @@ pub struct NodeData {
     pub node: NodeHandle,
 }
 
-impl crate::bridge::typed::Payload for NodeData {}
+impl crate::bridge::typed::Payload for NodeData {
+    /// `Copy` data nothing changes, read by copy.
+    type Access = crate::bridge::typed::Shared;
+}
 
 /// What a node wrapper holds, copied out: the only way it is read
 /// ([`read_node`]), since the data is embedded and moves with its object.
@@ -198,7 +201,7 @@ pub fn read_node(ty: &'static NodeWrapperType, v: Value) -> Result<NodeRef, Erro
  * replaced. Pinned as a growth ratchet: a field that pushes wrapper data past
  * three words fails the build. */
 const _: () = assert!(
-    crate::bridge::typed::envelope_size::<NodeData, 1>() <= 24,
+    NodeWrapperType::ENVELOPE_SIZE <= 24,
     "a node wrapper's data grew past three words; re-measure the wrapper cost before raising this"
 );
 

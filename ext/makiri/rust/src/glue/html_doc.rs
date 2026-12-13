@@ -137,12 +137,19 @@ fn fragment_from_args(
     let kw = crate::bridge::args::Kwargs::from_scan(a.keywords());
     /* Any other keyword is `ArgumentError`: a misspelt limit must not leave
      * the parse under the default one. */
-    let kw = kw.only(ruby, &["context", "max_tree_depth", "max_amplification"])?;
-    let context = kw.value(ruby, "context")?;
+    let kw = kw.only(
+        ruby,
+        [
+            &crate::glue::kwargs::CONTEXT,
+            &crate::glue::kwargs::MAX_TREE_DEPTH,
+            &crate::glue::kwargs::MAX_AMPLIFICATION,
+        ],
+    )?;
+    let context = kw.value(&crate::glue::kwargs::CONTEXT)?;
     /* Read before the backing document is made, so a bad value costs nothing. */
     let limit = crate::glue::kwargs::parse_limits(
-        kw.value(ruby, "max_tree_depth")?,
-        kw.value(ruby, "max_amplification")?,
+        kw.value(&crate::glue::kwargs::MAX_TREE_DEPTH)?,
+        kw.value(&crate::glue::kwargs::MAX_AMPLIFICATION)?,
     )?;
     /* Held to the end: a new backing document is this frame's alone until
      * the fragment's wrapper keeps it, and everything below reads it. */
@@ -201,6 +208,14 @@ fn doc_import_node(ruby: &Ruby, self_: Value, args: &[Value]) -> Result<Value, E
 /* ---- registration ---- */
 
 /// The HTML Document surface. From `Init_makiri`, after the classes exist.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 pub fn init_html_doc(ruby: &Ruby) -> Result<(), Error> {
     let html_doc = crate::init::CLASS_HTML_DOCUMENT.defined(ruby)?;
 

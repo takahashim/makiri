@@ -1,11 +1,13 @@
 //! Exception messages written without the heap.
 //!
-//! A message is formatted into [`Msg`], a fixed buffer kept inline - in a
-//! `rb::Error`, which `Error::new` given `format_args!` makes - so an
-//! error path allocates nothing of Rust's: a `format!` there would abort the
-//! process under the very OOM it may be reporting. What a message quotes is written straight into the buffer -
-//! bytes through [`Lossy`] and [`Quoted`], a Ruby value through `describe`'s
-//! own `Display` types. Ruby-free.
+//! A message is formatted into [`Msg`], a fixed buffer on the stack, so
+//! wording one allocates nothing of Rust's: a `format!` there would abort
+//! the process under the very OOM it may be reporting. An `rb::Error` then
+//! keeps the bytes it holds - as many as the message has - by an allocation
+//! that may fail, and is a `NoMemoryError` when it does (`rb::error`). What
+//! a message quotes is written straight into the buffer - bytes through
+//! [`Lossy`] and [`Quoted`], a Ruby value through `describe`'s own
+//! `Display` types. Ruby-free.
 
 #![forbid(unsafe_code)]
 

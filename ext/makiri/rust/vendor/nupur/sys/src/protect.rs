@@ -2,13 +2,12 @@
 //! protection Nupur runs every C call that can raise under ([`call`]), what
 //! a protected call that came back with a raise or a non-local exit leaves
 //! behind - the thread's error info (`$!`), and an exit pending until the
-//! trampoline resumes it - and the calls that leave on purpose
-//! ([`exc_raise`], [`resume`]).
+//! trampoline resumes it - and the calls that leave on purpose, which only
+//! `crate::entry`'s trampolines make, as their last act.
 //!
 //! Nothing here knows Nupur's types: a raise comes back as the raw
-//! exception ([`Caught`]), which Nupur makes its `Error`. Every function that
-//! calls Ruby's C is an `unsafe fn` whose contract is the GVL, held on a Ruby
-//! thread; the one exception is the thunk, which Ruby itself calls.
+//! exception ([`Caught`]), which Nupur makes its `Error`. Every public call
+//! takes the GVL's token and is safe.
 
 #![allow(unsafe_code)]
 
@@ -16,6 +15,8 @@ use core::ffi::c_int;
 use core::marker::PhantomData;
 
 use rb_sys::VALUE;
+
+use crate::value::{Ruby, Value, QNIL};
 
 /// The proof that code runs inside [`call`]'s `rb_protect`, where a raise
 /// comes back to the caller instead of `longjmp`ing over its frames.
@@ -38,22 +39,35 @@ use rb_sys::VALUE;
 /// kept out of a place that outlives the call:
 ///
 /// ```compile_fail,E0521
-/// let kept = core::cell::Cell::new(None);
-/// let at = &kept;
-/// let _ = unsafe { nupur_sys::protect::call(move |p| at.set(Some(p))) };
+/// fn f(ruby: &nupur_sys::value::Ruby) {
+///     let kept = core::cell::Cell::new(None);
+///     let at = &kept;
+///     let _ = unsafe { nupur_sys::protect::call(ruby, move |p| at.set(Some(p))) };
+/// }
 /// ```
 ///
 /// and from another thread:
 ///
 /// ```compile_fail,E0277
 /// fn sent<T: Send>(_: T) {}
-/// let _ = unsafe { nupur_sys::protect::call(|p| sent(p)) };
+/// fn f(ruby: &nupur_sys::value::Ruby) {
+///     let _ = unsafe { nupur_sys::protect::call(ruby, |p| sent(p)) };
+/// }
 /// ```
 pub struct Protected {
     _not_send: PhantomData<*mut ()>,
 }
 
 impl Protected {
+    /// A token with no protection and no Ruby, for a test of code that
+    /// takes one and, in the test, calls no C (`value_stack`'s under Miri).
+    #[cfg(test)]
+    pub(crate) fn for_test() -> Protected {
+        Protected {
+            _not_send: PhantomData,
+        }
+    }
+
     /// The GVL's token, which the protection implies (`rb_protect` runs only
     /// under it), lent for the borrow of this one.
     #[inline(always)]
@@ -62,15 +76,46 @@ impl Protected {
     }
 }
 
+/// The `rb_protect` state of a non-local exit that is not a raise caught as an
+/// exception (a `break`, a `throw`, a thread kill): never 0, which is
+/// `rb_protect`'s "no exit". Made only where a protected call reports one, so
+/// `resume` cannot be handed 0 - `rb_jump_tag(0)` is no jump.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PendingExit(core::num::NonZero<c_int>);
+
+impl PendingExit {
+    /// The state, as the C API has it.
+    #[inline]
+    pub fn state(self) -> c_int {
+        self.0.get()
+    }
+}
+
+/// A value a protected call may answer with: one that owns nothing a
+/// `longjmp` over its frame would skip the destructor of. Every `Copy` type
+/// is, and so is [`LockedStr`](crate::non_raising::LockedStr), which is a
+/// handle with no `Drop`. Sealed: no other type can claim it.
+pub trait Plain: plain::Sealed {}
+
+pub(crate) mod plain {
+    pub trait Sealed {}
+    impl<T: Copy> Sealed for T {}
+    impl Sealed for crate::non_raising::LockedStr {}
+}
+
+impl<T: Copy> Plain for T {}
+
+impl Plain for crate::non_raising::LockedStr {}
+
 /// What a protected call came back with instead of its value.
 #[derive(Clone, Copy)]
 pub enum Caught {
     /// A raise: the exception Ruby left in `$!`, taken (`$!` is clear again).
     /// A live value, which the caller keeps on its stack.
-    Exception(crate::value::Value),
+    Exception(Value),
     /// Any other non-local exit (a `break` or `throw` out of a block, a thread
     /// kill), by its `rb_protect` state - now pending ([`pending_exit`]).
-    Jump(c_int),
+    Jump(PendingExit),
     /// The closure did not run, though `rb_protect` reported no exit: an
     /// internal error, never an answer.
     NotRun,
@@ -140,33 +185,52 @@ thread_local! {
 /// forgotten anywhere else never reaches its `catch`, its block or its
 /// thread.
 #[inline]
-pub unsafe fn reset_pending_exit() {
+pub(crate) unsafe fn reset_pending_exit() {
     PENDING_JUMP.set(0);
 }
 
 /// The `rb_protect` state of the exit pending, or `None`.
 #[inline]
-pub fn pending_exit() -> Option<c_int> {
-    match PENDING_JUMP.get() {
-        0 => None,
-        state => Some(state),
-    }
+pub fn pending_exit() -> Option<PendingExit> {
+    core::num::NonZero::new(PENDING_JUMP.get()).map(PendingExit)
 }
 
-/// Resume the non-local exit `state` stands for, which a protected call
-/// caught: the one way a pending exit leaves the layer.
+/// Leave an entry as `how` says: raise its exception - a value that is not
+/// an exception object raised as a `TypeError` in its place - or resume its
+/// exit. The one way a failure leaves the layer.
 ///
 /// # Safety
 ///
-/// Under the GVL, as a trampoline's last act, with nothing owned on the
-/// frames it leaves: `rb_jump_tag` `longjmp`s.
-#[inline]
-pub unsafe fn resume(state: c_int) -> ! {
-    // SAFETY: the exit is resumed right here, so nothing is lost.
-    unsafe { reset_pending_exit() };
-    // SAFETY: `state` is one `rb_protect` reported; resuming it is the point,
-    // and the caller owns nothing it skips.
-    unsafe { rb_sys::rb_jump_tag(state) }
+/// Under the GVL, as an entry's last act, with nothing owned on the frames
+/// the `longjmp` leaves.
+#[inline(always)]
+pub(crate) unsafe fn leave_entry(how: crate::entry::Leave) -> ! {
+    match how {
+        crate::entry::Leave::Raise(exc) => {
+            let gvl = Ruby::lent();
+            let exception = crate::non_raising::rb_eException(gvl).as_cls().namespace();
+            if crate::non_raising::obj_is_kind_of_module(exc, exception) {
+                // SAFETY: an exception object; the contract.
+                unsafe { rb_sys::rb_exc_raise(exc.as_raw()) }
+            }
+            let type_error = crate::non_raising::rb_eTypeError(gvl).as_value();
+            // SAFETY: the contract, of an exception class, with a message
+            // that is a C string with no conversion in it.
+            unsafe {
+                rb_sys::rb_raise(
+                    type_error.as_raw(),
+                    c"an entry raised a value that is not an exception".as_ptr(),
+                )
+            }
+        }
+        crate::entry::Leave::Resume(exit) => {
+            /* Resumed right here, so nothing is lost. */
+            PENDING_JUMP.set(0);
+            // SAFETY: the state is one `rb_protect` reported (`PendingExit`
+            // is made nowhere else), and not 0; the contract.
+            unsafe { rb_sys::rb_jump_tag(exit.state()) }
+        }
+    }
 }
 
 /// Run `f` - one C call, and the `Copy` values it reads - under a bare
@@ -175,26 +239,35 @@ pub unsafe fn resume(state: c_int) -> ! {
 /// [`keeping_errinfo`]). Once an exit is pending, `f` does not run: the call
 /// answers that exit.
 ///
-/// `F: Copy` and `T: Copy` are what keep the thunk's frame free of anything a
-/// skipped destructor would leak: a closure is `Copy` only when everything it
-/// captures is, so it owns nothing, and neither does its result. There is no
+/// `F: Copy` and `T: Plain` keep what the closure captures, and what it
+/// answers, free of anything a skipped destructor would leak: a closure is
+/// `Copy` only when everything it captures is. What its body makes, no type
+/// can bound - hence the contract below. There is no
 /// `catch_unwind` here (a raise crossing one is undefined behaviour); a panic
 /// in the thunk would abort at its `extern "C"` boundary, and the closures
 /// Nupur passes hold no Rust that panics. The one C call that calls back into
-/// Rust, `rb_hash_foreach`, latches its callback's panic inside the callback,
-/// and the callback raises nothing.
+/// Rust, `rb_hash_foreach`, catches its visit's panic inside its callback
+/// (`raising::rb_hash_foreach`), and the callback raises nothing.
+///
+/// The GVL is the token's (`&Ruby`): a thread that has none cannot call.
 ///
 /// # Safety
 ///
-/// On a Ruby thread, with the GVL held. `f` may call Ruby's C, which may
-/// raise; it must own nothing a `longjmp` would skip.
+/// `f` owns nothing a `longjmp` would skip: no value with a destructor is
+/// live in its body across a C call that can raise, since a raise leaves
+/// the frame without dropping it - undefined behaviour, not a leak alone.
+/// `rake dylint` holds the closures Nupur passes to it
+/// (`drop_in_protected_call`).
 #[inline]
-pub unsafe fn call<T: Copy, F: FnOnce(&Protected) -> T + Copy>(f: F) -> Result<T, Caught> {
+pub unsafe fn call<T: Plain, F: FnOnce(&Protected) -> T + Copy>(
+    _: &Ruby,
+    f: F,
+) -> Result<T, Caught> {
     struct Slot<F, T> {
         f: F,
         out: Option<T>,
     }
-    unsafe extern "C" fn thunk<T: Copy, F: FnOnce(&Protected) -> T + Copy>(arg: VALUE) -> VALUE {
+    unsafe extern "C" fn thunk<T: Plain, F: FnOnce(&Protected) -> T + Copy>(arg: VALUE) -> VALUE {
         crate::no_unwind::must_not_unwind::<crate::no_unwind::ProtectThunk, _>(|| {
             // SAFETY: `arg` is the `Slot` `call` passed, live for the call.
             let slot = unsafe { &mut *(arg as *mut Slot<F, T>) };
@@ -202,7 +275,7 @@ pub unsafe fn call<T: Copy, F: FnOnce(&Protected) -> T + Copy>(f: F) -> Result<T
                 _not_send: PhantomData,
             };
             slot.out = Some((slot.f)(&inside));
-            rb_sys::Qnil as VALUE
+            QNIL
         })
     }
     if let Some(state) = pending_exit() {
@@ -211,7 +284,7 @@ pub unsafe fn call<T: Copy, F: FnOnce(&Protected) -> T + Copy>(f: F) -> Result<T
     let mut slot = Slot { f, out: None };
     let mut state: c_int = 0;
     // SAFETY: the thunk reads only `slot`, which outlives the call; the GVL
-    // is the caller's.
+    // is held (the token).
     unsafe {
         rb_sys::rb_protect(
             Some(thunk::<T, F>),
@@ -219,11 +292,38 @@ pub unsafe fn call<T: Copy, F: FnOnce(&Protected) -> T + Copy>(f: F) -> Result<T
             &mut state,
         );
     }
-    match (state, slot.out) {
-        (0, Some(out)) => Ok(out),
-        (0, None) => Err(Caught::NotRun),
+    match (core::num::NonZero::new(state), slot.out) {
+        (None, Some(out)) => Ok(out),
+        (None, None) => Err(Caught::NotRun),
         // SAFETY: a protected call just returned, under the caller's GVL.
-        (state, _) => Err(unsafe { caught(state) }),
+        (Some(state), _) => Err(unsafe { caught(PendingExit(state)) }),
+    }
+}
+
+/// [`call`], with `state` lent to `f` as well: what the caller's frame owns
+/// and the call changes - a walk's visitor, its panic latch. The thunk's
+/// frame holds only the borrow, which owns nothing, so a raise that leaves
+/// it skips no destructor: `state` is dropped by its owner, after the call.
+///
+/// # Safety
+///
+/// As [`call`]'s: `f` owns nothing a `longjmp` would skip. What it takes
+/// out of `state` it owns.
+#[inline]
+pub unsafe fn call_with<S: ?Sized, T: Plain, F: FnOnce(&Protected, &mut S) -> T + Copy>(
+    gvl: &Ruby,
+    state: &mut S,
+    f: F,
+) -> Result<T, Caught> {
+    let state: *mut S = state;
+    // SAFETY: the closure owns only the borrow; what `f` owns is the
+    // caller's contract.
+    unsafe {
+        call(gvl, move |inside| {
+            // SAFETY: the `&mut S` lent for this call, and `f` runs once
+            // (`FnOnce`, in one thunk): the one reference made of it.
+            f(inside, &mut *state)
+        })
     }
 }
 
@@ -238,12 +338,10 @@ pub unsafe fn call<T: Copy, F: FnOnce(&Protected) -> T + Copy>(f: F) -> Result<T
 /// Nothing is put back once an exit is pending: Ruby resumes it from the
 /// error info the exit left there, which `before` would overwrite.
 ///
-/// # Safety
-///
-/// On a Ruby thread, with the GVL held.
+/// The GVL is the token's (`&Ruby`).
 #[inline]
-pub unsafe fn keeping_errinfo<T>(f: impl FnOnce() -> T) -> T {
-    // SAFETY: under the GVL, as the contract says; a read.
+pub fn keeping_errinfo<T>(_: &Ruby, f: impl FnOnce() -> T) -> T {
+    // SAFETY: under the GVL (the token); a read.
     let before = unsafe { rb_sys::rb_errinfo() };
     let out = f();
     if pending_exit().is_none() {
@@ -262,17 +360,14 @@ pub unsafe fn keeping_errinfo<T>(f: impl FnOnce() -> T) -> T {
 /// Under the GVL; `before` a live value.
 #[inline]
 unsafe fn restore_errinfo(before: VALUE) {
-    if before == rb_sys::Qnil as VALUE {
-        // SAFETY: nil, which it always takes.
-        unsafe { rb_sys::rb_set_errinfo(before) };
-        return;
-    }
-    // SAFETY: `before` is live (the contract); `rb_eException` a C global
-    // Ruby set at boot. `rb_obj_is_kind_of` raises only for a non-class
-    // second argument.
-    if unsafe { rb_sys::rb_obj_is_kind_of(before, rb_sys::rb_eException) } == rb_sys::Qtrue as VALUE
-    {
-        // SAFETY: an exception, which `rb_set_errinfo` takes without raising.
+    // SAFETY: live, under the GVL (the contract).
+    let v = unsafe { Value::from_raw(before) };
+    let exception = crate::non_raising::rb_eException(v.ruby())
+        .as_cls()
+        .namespace();
+    if v.is_nil() || crate::non_raising::obj_is_kind_of_module(v, exception) {
+        // SAFETY: nil or an exception, which `rb_set_errinfo` takes
+        // without raising.
         unsafe { rb_sys::rb_set_errinfo(before) };
     }
 }
@@ -295,7 +390,7 @@ unsafe fn take_errinfo() -> VALUE {
     // thread's error info.
     unsafe {
         let exc = rb_sys::rb_errinfo();
-        rb_sys::rb_set_errinfo(rb_sys::Qnil as VALUE);
+        rb_sys::rb_set_errinfo(QNIL);
         exc
     }
 }
@@ -305,25 +400,59 @@ unsafe fn take_errinfo() -> VALUE {
 /// under a Ruby that numbers its states otherwise) leaves the exception there,
 /// to become the `cause` of whatever is raised next.
 ///
-/// # Safety
-///
-/// Under the GVL.
+/// The GVL is the token's (`&Ruby`).
 #[inline]
-pub unsafe fn forget_errinfo() {
-    // SAFETY: the contract.
+pub fn forget_errinfo(_: &Ruby) {
+    // SAFETY: under the GVL (the token).
     let _ = unsafe { take_errinfo() };
 }
 
-/// `rb_exc_raise`: raise `exc`. Raises, by design.
-///
-/// # Safety
-///
-/// Under the GVL, with nothing owned on the frames it leaves; `exc` an
-/// exception object.
-#[inline]
-pub unsafe fn exc_raise(exc: crate::value::Value) -> ! {
-    // SAFETY: the contract.
-    unsafe { rb_sys::rb_exc_raise(exc.as_raw()) }
+/// Does [`call`] still tell a raise from a `throw` or a `break`? It does by
+/// `rb_protect`'s state, `TAG_RAISE`, a number Ruby does not document, so
+/// the extension asks once as it loads: `exc`, an exception object, raised
+/// under `call`, must come back as itself. `false` is a Ruby whose
+/// numbering this was not written for: the exit it left pending, and `$!`,
+/// are forgotten, as nobody resumes this check's own raise. With an exit
+/// pending already, nothing is asked and the answer is `false`: the exit is
+/// someone else's, and is left pending for its owner to resume.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    expect(
+        runs_callers_ruby,
+        reason = "the raise of an exception object Nupur made, once as the extension loads: its `exception` and `backtrace` are Ruby's own"
+    )
+)]
+pub fn raise_round_trips(gvl: &Ruby, exc: Value) -> bool {
+    let exception = crate::non_raising::rb_eException(gvl).as_cls().namespace();
+    if !crate::non_raising::obj_is_kind_of_module(exc, exception) {
+        return false;
+    }
+    /* `call` would answer that exit without running, and the reset below
+     * would lose it. */
+    if pending_exit().is_some() {
+        return false;
+    }
+    // SAFETY: an exception object, checked above, with a class; the
+    // closure owns nothing.
+    let outcome = unsafe {
+        call(gvl, move |inside| -> () {
+            crate::raising::rb_exc_raise(inside, exc)
+        })
+    };
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        allow(
+            discarded_ruby_error,
+            reason = "the check's own raise: what it caught is the answer, and forgotten below when it is not the exception raised"
+        )
+    )]
+    let ok = matches!(outcome, Err(Caught::Exception(v)) if v.as_raw() == exc.as_raw());
+    if !ok {
+        // SAFETY: the exit is this check's own raise, which nobody resumes.
+        unsafe { reset_pending_exit() };
+        forget_errinfo(gvl);
+    }
+    ok
 }
 
 /// What a non-zero `rb_protect` state stands for: the exception Ruby left in
@@ -334,16 +463,16 @@ pub unsafe fn exc_raise(exc: crate::value::Value) -> ! {
 ///
 /// Under the GVL, right after the protected call returned.
 #[inline]
-unsafe fn caught(state: c_int) -> Caught {
-    if state == TAG_RAISE {
+unsafe fn caught(state: PendingExit) -> Caught {
+    if state.state() == TAG_RAISE {
         // SAFETY: the contract.
         let exc = unsafe { take_errinfo() };
-        if exc != rb_sys::Qnil as VALUE {
+        if exc != QNIL {
             // SAFETY: the exception Ruby just left in `$!`, taken, under
             // the caller's GVL.
-            return Caught::Exception(unsafe { crate::value::Value::from_raw(exc) });
+            return Caught::Exception(unsafe { Value::from_raw(exc) });
         }
     }
-    PENDING_JUMP.set(state);
+    PENDING_JUMP.set(state.state());
     Caught::Jump(state)
 }
