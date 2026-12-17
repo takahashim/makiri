@@ -18,9 +18,11 @@ use crate::source_lines::Lines;
 
 /// The identity of a live parsed document: the address of its
 /// [`HtmlParsed`], stable for as long as the Ruby Document that owns it.
-/// Compare-only.
+/// Compare-only: the address alone, never a pointer, so a node wrapper's
+/// payload holding a key is `Send` (Nupur's `Payload` requires it) and
+/// nothing can reach the document through one.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct HtmlDocIdentity(NonNull<HtmlParsed>);
+pub struct HtmlDocIdentity(core::num::NonZeroUsize);
 
 /// A node that is not a node of the document it was keyed or resolved
 /// against.
@@ -253,7 +255,7 @@ impl HtmlParsed {
     /// The identity of this document, for a node key.
     #[inline]
     pub fn identity(&self) -> HtmlDocIdentity {
-        HtmlDocIdentity(NonNull::from(self))
+        HtmlDocIdentity(NonNull::from(self).addr())
     }
 
     /// The key for `node`, which must be a node of this document.
