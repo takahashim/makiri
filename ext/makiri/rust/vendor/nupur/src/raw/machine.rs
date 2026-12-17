@@ -65,12 +65,16 @@ pub(crate) fn run_ops(
                     None => values.len().saturating_sub(next),
                 };
                 if k > 0 {
-                    let Some(src) = next.checked_add(k).and_then(|end| values.get(next..end))
+                    /* `next` moves to the checked end, not by an add, whose
+                     * overflow check would be a panic path here. */
+                    let Some((src, end)) = next
+                        .checked_add(k)
+                        .and_then(|end| Some((values.get(next..end)?, end)))
                     else {
                         return Err(Halt::Refused("takes values the program does not hold"));
                     };
                     on.give(inside, src).map_err(|_| PAST)?;
-                    next += k;
+                    next = end;
                 }
                 let Some(&op) = ops.get(i) else {
                     return Ok(());

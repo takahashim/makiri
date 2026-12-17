@@ -79,9 +79,11 @@ impl OwnedIvar {
     pub fn intern(inside: &crate::protect::Protected, name: &str) -> Result<OwnedIvar, BadName> {
         const P: usize = OwnedIvar::PREFIX.len();
         let mut buf = [0u8; P + OwnedIvar::MAX];
-        let spelled = buf
-            .get_mut(..P + name.len())
-            .filter(|_| name.len() <= OwnedIvar::MAX)
+        /* Checked, not `+`: under overflow checks an add is a panic path,
+         * and this runs inside a protected call, which must not unwind. */
+        let spelled = P
+            .checked_add(name.len())
+            .and_then(|end| buf.get_mut(..end))
             .ok_or(BadName::TooLong)?;
         let (prefix, rest) = spelled.split_at_mut(P);
         prefix.copy_from_slice(OwnedIvar::PREFIX);

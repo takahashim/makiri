@@ -1,0 +1,49 @@
+# The layer's allocation rule, for `nupur` and `nupur_sys` (clippy reads the
+# nearest clippy.toml, so this one also governs the copy an extension keeps
+# of the crate, whatever its own says). An allocation of the layer's that
+# can fail goes through `crate::heap`, which answers its failure as a value
+# (raised as `NoMemoryError`) and which an extension's OOM sweep can fail;
+# one of Rust's own aborts the process instead, inside the application that
+# loaded the extension, and no sweep reaches it. Every way a container is
+# made, grows or reallocates is named below: a call stays only under an
+# `allow(clippy::disallowed_methods)` with its reason - the room reserved
+# already, nothing allocated - and tests allow it wholesale.
+disallowed-methods = [
+  { path = "std::boxed::Box::new", reason = "allocates or grows, and aborts on OOM" },
+  { path = "slice::to_vec", reason = "allocates or grows, and aborts on OOM" },
+  { path = "alloc::vec::Vec::with_capacity", reason = "allocates or grows, and aborts on OOM" },
+  { path = "alloc::vec::Vec::reserve", reason = "allocates or grows, and aborts on OOM" },
+  { path = "alloc::vec::Vec::reserve_exact", reason = "allocates or grows, and aborts on OOM" },
+  { path = "alloc::vec::Vec::try_reserve", reason = "fallible, but the OOM sweep cannot fail it; use crate::heap" },
+  { path = "alloc::vec::Vec::try_reserve_exact", reason = "fallible, but the OOM sweep cannot fail it; use crate::heap" },
+  { path = "alloc::vec::Vec::shrink_to_fit", reason = "reallocates and aborts on OOM" },
+  { path = "alloc::vec::Vec::shrink_to", reason = "reallocates and aborts on OOM" },
+  { path = "alloc::string::String::shrink_to_fit", reason = "reallocates and aborts on OOM" },
+  { path = "alloc::vec::Vec::into_boxed_slice", reason = "reallocates and aborts on OOM" },
+  { path = "std::collections::HashMap::reserve", reason = "allocates or grows, and aborts on OOM" },
+  { path = "std::collections::HashMap::try_reserve", reason = "fallible, but the OOM sweep cannot fail it; use crate::heap" },
+  { path = "std::collections::HashMap::with_capacity", reason = "allocates or grows, and aborts on OOM" },
+  { path = "std::collections::HashSet::reserve", reason = "allocates or grows, and aborts on OOM" },
+  { path = "std::collections::HashSet::try_reserve", reason = "fallible, but the OOM sweep cannot fail it; use crate::heap" },
+  { path = "std::collections::HashSet::with_capacity", reason = "allocates or grows, and aborts on OOM" },
+  { path = "slice::sort", reason = "the stable sorts allocate and abort on OOM; sort unstable" },
+  { path = "slice::sort_by", reason = "the stable sorts allocate and abort on OOM; sort unstable" },
+  { path = "slice::sort_by_key", reason = "the stable sorts allocate and abort on OOM; sort unstable" },
+  { path = "slice::sort_by_cached_key", reason = "the stable sorts allocate and abort on OOM; sort unstable" },
+  { path = "alloc::vec::Vec::push", reason = "allocates or grows, and aborts on OOM" },
+  { path = "alloc::vec::Vec::insert", reason = "allocates or grows, and aborts on OOM" },
+  { path = "alloc::vec::Vec::extend_from_slice", reason = "allocates or grows, and aborts on OOM" },
+  { path = "alloc::vec::Vec::extend_from_within", reason = "allocates or grows, and aborts on OOM" },
+  { path = "alloc::vec::Vec::resize", reason = "allocates or grows, and aborts on OOM" },
+  { path = "alloc::vec::Vec::resize_with", reason = "allocates or grows, and aborts on OOM" },
+  { path = "alloc::vec::Vec::append", reason = "allocates or grows, and aborts on OOM" },
+  { path = "core::iter::Extend::extend", reason = "allocates or grows, and aborts on OOM" },
+  { path = "alloc::string::String::push", reason = "allocates or grows, and aborts on OOM" },
+  { path = "alloc::string::String::push_str", reason = "allocates or grows, and aborts on OOM" },
+  { path = "alloc::collections::VecDeque::push_back", reason = "allocates or grows, and aborts on OOM" },
+  { path = "alloc::collections::VecDeque::push_front", reason = "allocates or grows, and aborts on OOM" },
+  { path = "std::collections::HashMap::insert", reason = "allocates or grows, and aborts on OOM" },
+  { path = "std::collections::HashSet::insert", reason = "allocates or grows, and aborts on OOM" },
+  { path = "std::collections::HashMap::entry", reason = "allocates or grows, and aborts on OOM" },
+  { path = "core::iter::Iterator::collect", reason = "allocates or grows, and aborts on OOM" },
+]

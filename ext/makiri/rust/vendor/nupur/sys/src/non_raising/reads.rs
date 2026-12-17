@@ -84,11 +84,17 @@ pub fn float_value(f: Flo) -> f64 {
     unsafe { get_default().num2dbl(f.0.as_raw()) }
 }
 
-/// `RHASH_SIZE`.
+/// `RHASH_SIZE`, by Ruby's own function (`rb_hash_size_num`) and not
+/// rb-sys's inline read, which finds an ST table by an add that an
+/// extension built with overflow checks keeps as a panic path - and this
+/// is read inside protected calls, which must not unwind.
 #[inline(always)]
 pub fn hash_len(h: Hsh) -> usize {
-    // SAFETY: a Hash, by its kind.
-    unsafe { get_default().rhash_size(h.0.as_raw()) }
+    // SAFETY: a Hash, by its kind, under the GVL its proof was made with.
+    let n = unsafe { rb_sys::rb_hash_size_num(h.0.as_raw()) };
+    /* A `size_t` is as wide as a `usize` wherever Ruby runs: the fallback
+     * is unreachable. */
+    usize::try_from(n).unwrap_or(usize::MAX)
 }
 
 /// `RBIGNUM_NEGATIVE_P`.

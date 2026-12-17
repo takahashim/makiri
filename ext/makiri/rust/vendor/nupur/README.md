@@ -118,7 +118,8 @@ itself:
   the interrupts due on the thread - are one module,
   `nupur_sys::raising::runs_ruby`. `runs_callers_ruby` names every call of
   one and of the layer's functions over them; each is an `allow` stating why
-  (an extension's `init` allows its definitions once).
+  (an extension allows its definitions once: on `init`, or on the module
+  of the functions it splits them into).
 - **That no guard is held across such a call.** The caller's Ruby may call
   back into the extension and take a borrow or a lock again, which panics
   or deadlocks. `guard_across_ruby` reports a `RefCell` borrow, a `Mutex` or

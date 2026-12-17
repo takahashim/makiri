@@ -309,14 +309,18 @@ impl<B: Spill> Frame<'_, B> {
         self.top == 0
     }
 
-    /// Room for `k` more on top, the buffer read again if it moved.
+    /// Room for `k` more on top, the buffer read again if it moved: the
+    /// top they make, which the caller sets once it has written them - so
+    /// no add of its own is left to check (an overflow check is a panic
+    /// path, and a frame runs inside a protected call, which must not
+    /// unwind).
     #[inline(always)]
-    fn room(&mut self, inside: &Protected, k: usize) -> Result<(), Past> {
+    fn room(&mut self, inside: &Protected, k: usize) -> Result<usize, Past> {
         let need = self.top.checked_add(k).ok_or(Past)?;
         if need > self.cap {
             self.spill(inside, need)?;
         }
-        Ok(())
+        Ok(need)
     }
 
     /// Room for `need` values: the Array grown, or made - twice the small
@@ -351,10 +355,10 @@ impl<B: Spill> Frame<'_, B> {
     /// Push `v`.
     #[inline(always)]
     pub fn push(&mut self, inside: &Protected, v: Value) -> Result<(), Past> {
-        self.room(inside, 1)?;
+        let top = self.room(inside, 1)?;
         // SAFETY: `top < cap`, inside the buffer.
         unsafe { self.base.add(self.top).write(v) };
-        self.top += 1;
+        self.top = top;
         Ok(())
     }
 
@@ -362,7 +366,7 @@ impl<B: Spill> Frame<'_, B> {
     #[inline(always)]
     pub fn give(&mut self, inside: &Protected, src: &[Value]) -> Result<(), Past> {
         let k = src.len();
-        self.room(inside, k)?;
+        let top = self.room(inside, k)?;
         // SAFETY: `top + k <= cap`, inside the buffer, which `src` - borrowed
         // apart from this frame - is no part of. Copied four, then two, then
         // one at a time: sizes the compiler knows, no call to `memcpy`.
@@ -380,7 +384,7 @@ impl<B: Spill> Frame<'_, B> {
                 to.write(from.read());
             }
         }
-        self.top += k;
+        self.top = top;
         Ok(())
     }
 
@@ -433,6 +437,7 @@ impl<B: Spill> Frame<'_, B> {
 /// `rake miri`.
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::disallowed_methods)] /* test buffers and inputs */
     use super::*;
 
     /// The Array's stand-in: a heap buffer, every slot holding a value,

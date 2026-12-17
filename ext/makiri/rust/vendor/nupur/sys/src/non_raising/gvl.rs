@@ -97,10 +97,20 @@ pub fn rb_thread_call_without_gvl2<F: FnOnce() -> R + Send, R>(
         Slot::Ran(out) => Released::Ran(out),
         Slot::Panicked(payload) => Released::Panicked(payload),
         /* `run` leaves an outcome whenever it takes the body: an unwind out
-         * of it, the one way past that, aborts the process instead. */
-        Slot::Taken => Released::Panicked(Box::new("the GVL-released body left no outcome")),
+         * of it, the one way past that, aborts the process instead. The
+         * payload is zero-sized, so boxing it allocates nothing. */
+        Slot::Taken => Released::Panicked(
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "a zero-sized payload: the box allocates nothing"
+            )]
+            Box::new(NoOutcome),
+        ),
     }
 }
+
+/// The payload of a body that left no outcome, which cannot happen.
+struct NoOutcome;
 
 /// [`rb_thread_call_without_gvl2`]'s function: the body, under
 /// `catch_unwind`, which the compiler sees here whole.
