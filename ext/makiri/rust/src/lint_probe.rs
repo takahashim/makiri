@@ -13,20 +13,10 @@ use std::collections::HashMap;
 use crate::bridge::rb::Opaque;
 use crate::bridge::rb::{RString, Value};
 
-use crate::bridge::typed::Payload;
-
 struct Kept {
     values: Vec<(Value, u32)>, //~ ruby_value_on_heap
     marked: Opaque<crate::bridge::rb::RClass>,
     borrowed: &'static [Value],
-}
-
-struct Data {
-    value: Value, //~ ruby_value_on_heap
-}
-
-impl Payload for Data {
-    type Access = crate::bridge::typed::Shared;
 }
 
 type Strings = Vec<RString>;
@@ -141,6 +131,12 @@ fn guards(ruby: &crate::bridge::rb::Ruby, doc: &crate::bridge::wrapper::DocHandl
     let _ = crate::bridge::rb::method::yield_value(ruby, ruby.qnil()); //~ discarded_ruby_error runs_callers_ruby guard_across_ruby
     drop(html);
     let _ = crate::bridge::rb::method::yield_value(ruby, ruby.qnil()); //~ discarded_ruby_error runs_callers_ruby
+    /* A release of the GVL lets another thread of the Ractor into the
+     * same Document while the guard is held. */
+    let Ok(html) = crate::bridge::wrapper::html_read(doc) else { return }; //~ discarded_ruby_error
+    let _ = crate::bridge::gvl::without_gvl(ruby, || [1u8].len()); //~ discarded_ruby_error guard_across_ruby
+    drop(html);
+    let _ = crate::bridge::gvl::without_gvl(ruby, || [1u8].len()); //~ discarded_ruby_error
 }
 
 /// Stands in for a `bridge/` module: the bridge-scoped lints treat

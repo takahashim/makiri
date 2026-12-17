@@ -35,12 +35,25 @@ use crate::value::{keep_alive, Root, Ruby, Value};
 
 /// A Rust value owned by a Ruby object.
 ///
-/// It holds no Ruby value - those are the object's slots. What it owns is
-/// released by its ordinary `Drop`, which the free callback runs - inside
-/// Ruby's collector, so it must neither panic (one is caught, and the
-/// payload leaked) nor call Ruby. Memory it holds outside Ruby's heap is
+/// It is `Send`: the GVL lets its Ractor's threads in one at a time, but
+/// each is an OS thread, and the payload is read on whichever calls in and
+/// dropped by the free callback on whichever runs it, so a type tied to
+/// its thread (a `MutexGuard`) is refused. A type harmless under the GVL's
+/// turns is refused too: a raw pointer is kept as an address, an `Rc` as
+/// an `Arc`. No Ruby value is `Send`, so it holds none - those are the
+/// object's slots.
+///
+/// ```compile_fail,E0277
+/// use nupur_sys::typed::{Payload, Shared};
+/// struct P(*const u8);
+/// impl Payload for P { type Access = Shared; }
+/// ```
+///
+/// What it owns is released by its ordinary `Drop`, which the free
+/// callback runs - inside Ruby's collector, so it must neither panic (one
+/// is caught, and the payload leaked) nor call Ruby. Memory it holds outside Ruby's heap is
 /// reported through its object's [`External`].
-pub trait Payload: Sized + 'static {
+pub trait Payload: Send + Sized + 'static {
     /// How the payload is read: [`Shared`], lent as `&T` for as long as the
     /// caller likes, or [`Exclusive`], lent only inside a closure that can
     /// run no Ruby.
@@ -67,8 +80,10 @@ pub trait Access: access::Sealed {}
 /// (`guard_across_ruby`). `T` need not be `Sync`: an object of a type that
 /// is not shareable never leaves its Ractor, whose threads the GVL takes
 /// in turn, and a body run without the GVL is `Send`, which a `&T` of a
-/// `T` that is not `Sync` is not. Only a type of this access can be
-/// shareable between Ractors, and then `T` is `Sync`.
+/// `T` that is not `Sync` is not. Those threads are OS threads, so the
+/// payload is handed between them: that is why a [`Payload`] is `Send`.
+/// Only a type of this access can be shareable between Ractors, and then
+/// `T` is `Sync`.
 pub struct Shared;
 /// A payload read and changed only inside a closure that is `Send` - so it
 /// holds no Ruby value and no `&Ruby`, and runs no Ruby: nothing of the

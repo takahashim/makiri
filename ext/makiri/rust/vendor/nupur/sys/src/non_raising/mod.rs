@@ -1,17 +1,20 @@
 //! Ruby's C that raises nothing, outside the protection, each call taking a
 //! proof of the GVL - the value it is about ([`Value`]), or the token
 //! ([`Ruby`]) when it takes none. Not all of it reads: some C here writes
-//! (`rb_obj_hide`, `rb_gc_adjust_memory_usage`, `ruby_xfree`) or releases the
-//! GVL (`rb_thread_call_without_gvl2`); what they share is that none can
+//! (`rb_obj_hide`, `rb_gc_adjust_memory_usage`) or releases the GVL
+//! (`rb_thread_call_without_gvl2`); what they share is that none can
 //! raise. Here are the C functions the lints' table finds no raise in
 //! (`nupur_lints`' `NON_RAISING`, and the one `REVIEWED` for any caller),
 //! the inline reads of rb-sys's stable API, and the C globals that hold a
 //! class.
 //!
 //! A function that can raise, but raises nothing under a precondition
-//! (`rb_enc_get` of a String, `rb_gc_mark` in a mark callback), is here
-//! named for that precondition, which its `unsafe` contract states: a
-//! caller inherits no reason it has not shown in its own SAFETY.
+//! (`rb_enc_get` of a String, `rb_str_unlocktmp` of a locked one), is here
+//! named for that precondition, which its argument's kind proves or its
+//! `unsafe` contract states: a caller inherits no reason it has not shown
+//! in its own SAFETY. Each is with what it is about, where a module below
+//! is about that (`rb_enc_get` in `encoding`, `rb_absint_size` in
+//! `reads`).
 //!
 //! By what each is about (the modules are private; every item is
 //! re-exported here, so `non_raising::name` is the path):
@@ -25,10 +28,14 @@
 //!   elements, a Hash's size, a Bignum's sign).
 //! - `encoding`: the encodings, the builtin indices and a String's own.
 //! - `globals`: the C globals that hold a class.
-//! - `precondition`: the C calls that raise, but not under a precondition
-//!   the contract states.
-//! - `gc`: what a TypedData type's GC callbacks call.
+//! - `precondition`: the calls that raise nothing under a precondition
+//!   and are about none of the above: a String's lock and its emptying, a
+//!   hidden ivar, how two classes are related.
 //! - `process`: what needs no proof of the GVL.
+//!
+//! What a TypedData type's GC callbacks call (`rb_gc_mark`, `ruby_xfree`)
+//! is not here: it is [`crate::data_type`]'s, behind the tokens those
+//! callbacks are handed.
 //!
 //! The stable API's lengths come back in Rust's widths (`usize`, `i64`),
 //! through [`crate::int`]. The C functions keep their C signatures.

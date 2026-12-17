@@ -2,8 +2,8 @@
 //! protection Nupur runs every C call that can raise under ([`call`]), what
 //! a protected call that came back with a raise or a non-local exit leaves
 //! behind - the thread's error info (`$!`), and an exit pending until the
-//! trampoline resumes it - and the calls that leave on purpose, which only
-//! `crate::entry`'s trampolines make, as their last act.
+//! trampoline resumes it - and the calls that leave on purpose ([`Leave`]),
+//! which only `crate::entry`'s trampolines make, as their last act.
 //!
 //! Nothing here knows Nupur's types: a raise comes back as the raw
 //! exception ([`Caught`]), which Nupur makes its `Error`. Every public call
@@ -89,6 +89,16 @@ impl PendingExit {
     pub fn state(self) -> c_int {
         self.0.get()
     }
+}
+
+/// How an entry leaves when it fails ([`crate::entry`]'s trampolines, as
+/// their last act): the two ways a failure leaves the layer.
+pub enum Leave {
+    /// Raise this exception (`rb_exc_raise`). A value that is not an
+    /// exception object is raised as a `TypeError` in its place.
+    Raise(Value),
+    /// Resume this non-local exit (`rb_jump_tag`).
+    Resume(PendingExit),
 }
 
 /// A value a protected call may answer with: one that owns nothing a
@@ -204,9 +214,9 @@ pub fn pending_exit() -> Option<PendingExit> {
 /// Under the GVL, as an entry's last act, with nothing owned on the frames
 /// the `longjmp` leaves.
 #[inline(always)]
-pub(crate) unsafe fn leave_entry(how: crate::entry::Leave) -> ! {
+pub(crate) unsafe fn leave_entry(how: Leave) -> ! {
     match how {
-        crate::entry::Leave::Raise(exc) => {
+        Leave::Raise(exc) => {
             let gvl = Ruby::lent();
             let exception = crate::non_raising::rb_eException(gvl).as_cls().namespace();
             if crate::non_raising::obj_is_kind_of_module(exc, exception) {
@@ -223,7 +233,7 @@ pub(crate) unsafe fn leave_entry(how: crate::entry::Leave) -> ! {
                 )
             }
         }
-        crate::entry::Leave::Resume(exit) => {
+        Leave::Resume(exit) => {
             /* Resumed right here, so nothing is lost. */
             PENDING_JUMP.set(0);
             // SAFETY: the state is one `rb_protect` reported (`PendingExit`

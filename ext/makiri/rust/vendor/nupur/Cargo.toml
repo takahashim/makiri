@@ -1,6 +1,6 @@
 [package]
 name = "nupur"
-version = "0.21.0"
+version = "0.22.0"
 edition = "2021"
 rust-version = "1.95"
 publish = false
@@ -24,4 +24,4 @@ machine = []
 [dependencies]
 # Ruby's C API, through the one crate that depends on rb-sys (`sys/`): Nupur
 # names `nupur_sys::`, never rb-sys.
-nupur_sys = { path = "sys", version = "0.21.0" }
+nupur_sys = { path = "sys", version = "0.22.0" }

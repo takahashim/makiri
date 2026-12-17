@@ -10,6 +10,7 @@
 //! may; `runs_ruby` does not list a call for that.
 
 use super::*;
+use crate::no_unwind::Panic;
 
 safe_raising! {
     fn rb_big2ll(arg1: Big) -> core::ffi::c_longlong;
@@ -190,10 +191,6 @@ pub fn rb_utf8_str_new_text(inside: &Protected, text: CText<'_>) -> Str {
     unsafe { crate::non_raising::str_mark_coderange(s, text.ascii()) };
     s
 }
-
-/// A panic caught in [`rb_hash_foreach`]'s visit, for the caller to resume
-/// once the C frames are gone.
-pub type Panic = Box<dyn core::any::Any + Send + 'static>;
 
 /// What [`rb_hash_foreach`] hands each pair to: answers whether to go on.
 /// Any `FnMut(Value, Value) -> bool` is one; a type of its own makes its

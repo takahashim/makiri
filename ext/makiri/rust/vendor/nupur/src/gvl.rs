@@ -122,6 +122,12 @@ fn release<F: FnOnce() -> R + Send, R>(
              * here. */
             Released::Panicked(payload) => std::panic::resume_unwind(payload),
             Released::NotRun(body) => f = body,
+            /* A broken invariant of the layer's, not the body's panic. */
+            Released::Lost => {
+                return Err(crate::rb::error::internal_error(
+                    "the GVL-released body left no outcome",
+                ))
+            }
         }
         /* An interrupt was pending, so the body never started: deliver it. */
         #[cfg_attr(

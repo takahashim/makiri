@@ -43,7 +43,9 @@ NUPUR_DIR = File.join(ROOT, "ext/makiri/rust/vendor/nupur")
 NUPUR_MANIFEST = File.join(ROOT, "ext/makiri/rust/vendor/nupur.sha256")
 
 def nupur_dir
-  dir = ENV.fetch("NUPUR", File.expand_path("../nupur", ROOT))
+  # Absolute: nupur:try:lint hands it to cargo dylint, which runs in the
+  # manifest's directory, not where rake does.
+  dir = File.expand_path(ENV.fetch("NUPUR", File.expand_path("../nupur", ROOT)))
   abort "nupur: no Nupur checkout at #{dir} (set NUPUR)" unless File.directory?(File.join(dir, ".git"))
   dir
 end
@@ -91,6 +93,20 @@ end
 # The commit the copy's manifest records.
 def nupur_recorded_commit
   File.read(NUPUR_MANIFEST, encoding: Encoding::UTF_8)[/^# #{Regexp.escape(NUPUR_REPOSITORY)} \S+ (\h{40})$/, 1]
+end
+
+# Abort unless the copy's files are those its manifest records, unedited;
+# the count of files.
+def nupur_verify_copy
+  manifest = nupur_manifest
+  local = nupur_local_files
+  extra = local - manifest.keys
+  missing = manifest.keys - local
+  abort "nupur: the copy has extra files: #{extra.join(', ')}" unless extra.empty?
+  abort "nupur: the copy lacks files: #{missing.join(', ')}" unless missing.empty?
+  changed = local.reject { |f| Digest::SHA256.file(File.join(NUPUR_DIR, f)).hexdigest == manifest[f] }
+  abort "nupur: the copy was edited: #{changed.join(', ')}. Change Nupur, tag it, and move the pin" unless changed.empty?
+  local.length
 end
 
 # Run cargo dylint as `cmd` in the workspace of NUPUR_LINT_MANIFEST, which
@@ -149,6 +165,7 @@ namespace :nupur do
       abort "nupur: the checkout is at #{head[0, 12]}, the copy is of #{recorded.to_s[0, 12]}: check it out" unless head == recorded
       dirty = nupur_git("status", "--porcelain", "--", "lints").strip
       abort "nupur: the checkout's lints/ has changes of its own" unless dirty.empty?
+      nupur_verify_copy
       nupur_run_dylint(["cargo", "dylint", "--path", File.join(nupur_dir, "lints"), "--pattern", "nupur_lints",
                         "--", "-p", NUPUR_LINT_PACKAGE, "--all-features"])
       puts "nupur: the extension passed nupur_lints at #{recorded[0, 12]}"
@@ -159,15 +176,8 @@ namespace :nupur do
   task :check do
     recorded = nupur_recorded_commit
     abort "nupur: the manifest records #{recorded.inspect}, the pin is #{NUPUR_COMMIT}" unless recorded == NUPUR_COMMIT
-    manifest = nupur_manifest
-    local = nupur_local_files
-    extra = local - manifest.keys
-    missing = manifest.keys - local
-    abort "nupur: the copy has extra files: #{extra.join(', ')}" unless extra.empty?
-    abort "nupur: the copy lacks files: #{missing.join(', ')}" unless missing.empty?
-    changed = local.reject { |f| Digest::SHA256.file(File.join(NUPUR_DIR, f)).hexdigest == manifest[f] }
-    abort "nupur: the copy was edited: #{changed.join(', ')}. Change Nupur, tag it, and move the pin" unless changed.empty?
-    puts "nupur: the copy's #{local.length} files match the record (#{NUPUR_TAG})"
+    count = nupur_verify_copy
+    puts "nupur: the copy's #{count} files match the record (#{NUPUR_TAG})"
   end
 
   desc "Check the copy against the pinned commit of a Nupur checkout"

@@ -17,9 +17,20 @@
 //! What a raising wrapper takes of its caller is in its module
 //! ([`raising`]): `total` (the types are all of it), `guarded` (the wrapper
 //! checks a value's state itself and answers [`state::Refused`]), `runs_ruby`
-//! (the caller's Ruby runs) and `contract` (`unsafe`). The kinds of a value
-//! ([`kind`]) are proved once; an object hidden from Ruby is a
-//! [`hidden::Hidden`], shown once by value.
+//! (the caller's Ruby runs) and `contract` (`unsafe`).
+//!
+//! The proofs a wrapper takes beside the tokens are types too: the kinds of
+//! a value, proved once ([`kind`]); a pointer with its length, a name, a
+//! method's function ([`c_args`]); a hidden ivar's name ([`ivar`]); and an
+//! integer in C's width, converted in one module ([`int`]).
+//!
+//! Over the wrappers, what holds an invariant across several calls: where
+//! Ruby calls in, and a failure leaves ([`entry`]); a TypedData type's
+//! `rb_data_type_t` and GC callbacks ([`data_type`]), and its objects whole
+//! ([`typed`]); an object hidden from Ruby and shown once by value
+//! ([`hidden::Hidden`]); a String's bytes lent ([`bytes`]), or written
+//! before it is shown ([`unfilled`]); a stack of values for a run of calls
+//! ([`value_stack`]); and a class kept for the process ([`rooted`]).
 //!
 //! The crate denies `unsafe_code`, and the files that need it carry an
 //! `allow` each, as Nupur does.

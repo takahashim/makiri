@@ -1,9 +1,14 @@
-//! What a C call takes as a pointer and a length - values, or bytes - as one
-//! argument whose length is one its C type holds, so a wrapper that takes
-//! one needs no `unsafe` for the pair: the pointer is a slice's, valid for
-//! the length, and the length fits the `long` (or the `int`) the call
-//! declares. Made of a slice, which the caller keeps for the call - on its
-//! stack, where the GC sees the values.
+//! What a C call takes that a bare C type would not hold to its contract,
+//! each one argument made only of what the call may be given, so a wrapper
+//! that takes one needs no `unsafe` for it.
+//!
+//! A pointer and a length - values, or bytes - is one whose length its C
+//! type holds: the pointer is a slice's, valid for the length, and the
+//! length fits the `long` (or the `int`) the call declares. Made of a
+//! slice, which the caller keeps for the call - on its stack, where the GC
+//! sees the values. With them, a name a definition takes ([`AsciiName`]:
+//! ASCII, as the C interns it), and a method's function with its arity
+//! ([`MethodFn`]: a trampoline of [`crate::entry`], which alone makes one).
 
 #![allow(unsafe_code)]
 

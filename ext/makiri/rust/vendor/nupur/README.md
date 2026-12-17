@@ -78,6 +78,15 @@ that breaks one does not compile. `src/lib.rs` states each in full.
 - **A wrapped object outlives the borrow of its data.** The data is reached
   only through a `typed::Typed` handle, which keeps the object alive until
   the last borrow ends.
+- **A payload is `Send`.** The GVL lets a Ractor's threads in one at a
+  time, but each is an OS thread of its own: the payload is read
+  (`data`, `with`, `with_mut`, an embedded type's `read`) on whichever
+  calls in, and dropped by the GC's free on whichever runs it. `Payload`
+  requires `Send`, so a type tied to its thread, such as a `MutexGuard`,
+  is refused. The bound costs types that the GVL's turns would make
+  harmless: an `Rc`, or a raw pointer, which an extension keeps as an
+  address (`usize`) instead. No Ruby value is `Send`, so a payload holds
+  none, by its type: the values it keeps are its slots.
 - **A String is read by copying.** No slice of one is handed out. Text is a
   copy checked to be UTF-8 by std's validator, never trusted from the
   String's cached coderange.
@@ -124,7 +133,9 @@ itself:
   back into the extension and take a borrow or a lock again, which panics
   or deadlocks. `guard_across_ruby` reports a `RefCell` borrow, a `Mutex` or
   `RwLock` guard, or a type the extension names (`guard_types` in
-  `dylint.toml`), live at one.
+  `dylint.toml`), live at one - or at a release of the GVL
+  (`gvl::without_gvl`), which lets the Ractor's other threads call in
+  meanwhile.
 - **That a raise skips no destructor.** A raise inside a protected call
   `longjmp`s out of its closure, so a value with a destructor made there
   is never dropped: undefined behaviour, not a leak alone. No type can

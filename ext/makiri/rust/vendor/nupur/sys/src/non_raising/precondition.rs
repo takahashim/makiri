@@ -2,7 +2,9 @@
 //! wrapper's name and contract state: the reason is the precondition's, so a
 //! caller that upholds it (its `unsafe` block's SAFETY says how) inherits
 //! nothing it has not shown. The `allow` is at the one call of the C
-//! function, here.
+//! function, here. These are the ones no other module is about - a String's
+//! lock and its emptying, a hidden ivar, how two classes are related; one
+//! about an encoding or a value's read is in `encoding` or `reads`.
 
 #![allow(unsafe_code)]
 #![allow(clippy::missing_safety_doc)]

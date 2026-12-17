@@ -6,10 +6,19 @@
 //! [`TypedType`] with the [`External`] it reports memory through. The slots
 //! are written once, in the same step as the payload, right after the
 //! object's allocation, and never again, and the mark callback marks every
-//! one of them pinned. So a payload holds no Ruby value at all (`rake
-//! dylint`'s `ruby_value_on_heap` refuses one in a `Payload` type), and
-//! there is no trace for a payload to forget. A table and a value are slots
-//! of their own kinds, so neither is read as the other.
+//! one of them pinned. So a payload holds no Ruby value at all, and there
+//! is no trace for a payload to forget. A table and a value are slots of
+//! their own kinds, so neither is read as the other.
+//!
+//! That a payload holds no value is its type's: [`Payload`] requires
+//! `Send`, which no Ruby value is.
+//!
+//! ```compile_fail,E0277
+//! use nupur::rb::Value;
+//! use nupur::typed::{Payload, Shared};
+//! struct P(Value);
+//! impl Payload for P { type Access = Shared; }
+//! ```
 //!
 //! The GC callbacks, the layout and the one way an object is made are
 //! `nupur_sys`'s: this module adds the checks a payload's type asks for
@@ -308,8 +317,8 @@ impl<T: Payload, const N: usize, const M: usize> Typed<T, N, M> {
     /// back into the object reads it as this does. What changes is in a
     /// cell, whose guard is not held across a call that runs the caller's
     /// Ruby (`guard_across_ruby`); a `RefCell`'s refuses a second borrow
-    /// that the call takes. `T` need not be `Sync` (see [`Shared`]), but a
-    /// `&T` of one that is not cannot enter a body run without the GVL:
+    /// that the call takes. `T` need not be `Sync` (see [`Shared`]); a `&T`
+    /// of one that is not cannot enter a body run without the GVL:
     ///
     /// ```compile_fail,E0277
     /// use nupur::rb::{Error, Ruby};

@@ -20,7 +20,8 @@
 
 use core::panic::AssertUnwindSafe;
 use core::sync::atomic::{AtomicBool, Ordering};
-use nupur_sys::entry::{Landed, Leave};
+use nupur_sys::entry::Landed;
+use nupur_sys::protect::Leave;
 
 use super::convert::{ReturnValue, TryConvert};
 use super::error::Error;

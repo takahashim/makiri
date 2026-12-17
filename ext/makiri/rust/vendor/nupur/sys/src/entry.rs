@@ -17,24 +17,15 @@ use core::ffi::c_int;
 
 use rb_sys::VALUE;
 
-use crate::protect::PendingExit;
+use crate::protect::Leave;
 use crate::value::{Ruby, Value};
-
-/// How an entry leaves when it fails.
-pub enum Leave {
-    /// Raise this exception (`rb_exc_raise`). A value that is not an
-    /// exception object is raised as a `TypeError` in its place.
-    Raise(Value),
-    /// Resume this non-local exit (`rb_jump_tag`).
-    Resume(PendingExit),
-}
 
 /// What a method's body came back with ([`land`]).
 pub enum Landed<T, E> {
     Ok(T),
     Err(E),
     /// It panicked: the payload.
-    Panicked(crate::raising::Panic),
+    Panicked(crate::no_unwind::Panic),
 }
 
 /// Run a method's body, its panic caught, and take its result apart where

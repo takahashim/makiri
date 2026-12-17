@@ -34,9 +34,14 @@ pub enum Released<F, R> {
     Ran(R),
     /// The body ran and panicked: the payload, for the caller to resume once
     /// it is back under the GVL and out of the C frame.
-    Panicked(crate::raising::Panic),
+    Panicked(crate::no_unwind::Panic),
     /// An interrupt was pending, so the body was not run: it is handed back.
     NotRun(F),
+    /// The body was taken and left no outcome, which cannot happen: an
+    /// unwind out of the function that runs it, the one way past leaving
+    /// one, aborts the process instead. A state of its own, not a panic's
+    /// payload: no panic was caught.
+    Lost,
 }
 
 /// Where the body is, and then its outcome: lent to the trampoline for the
@@ -44,7 +49,7 @@ pub enum Released<F, R> {
 enum Slot<F, R> {
     Waiting(F),
     Ran(R),
-    Panicked(crate::raising::Panic),
+    Panicked(crate::no_unwind::Panic),
     Taken,
 }
 
@@ -96,21 +101,10 @@ pub fn rb_thread_call_without_gvl2<F: FnOnce() -> R + Send, R>(
         Slot::Waiting(f) => Released::NotRun(f),
         Slot::Ran(out) => Released::Ran(out),
         Slot::Panicked(payload) => Released::Panicked(payload),
-        /* `run` leaves an outcome whenever it takes the body: an unwind out
-         * of it, the one way past that, aborts the process instead. The
-         * payload is zero-sized, so boxing it allocates nothing. */
-        Slot::Taken => Released::Panicked(
-            #[allow(
-                clippy::disallowed_methods,
-                reason = "a zero-sized payload: the box allocates nothing"
-            )]
-            Box::new(NoOutcome),
-        ),
+        /* `run` leaves an outcome whenever it takes the body. */
+        Slot::Taken => Released::Lost,
     }
 }
-
-/// The payload of a body that left no outcome, which cannot happen.
-struct NoOutcome;
 
 /// [`rb_thread_call_without_gvl2`]'s function: the body, under
 /// `catch_unwind`, which the compiler sees here whole.
