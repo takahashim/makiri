@@ -61,7 +61,7 @@ const NOT_AN_ELEMENT: &str = "cannot set an attribute on a non-element node";
 /// before any argument is converted, so a non-element answers without reading
 /// one. `None` for any other node: each caller says what that means (a
 /// refusal, or nothing to do).
-fn element_edit<'a>(ruby: &Ruby, this: &'a mut HtmlSelf) -> Result<Option<HtmlEdit<'a>>, Error> {
+fn element_edit<'a>(ruby: &'a Ruby, this: &'a mut HtmlSelf) -> Result<Option<HtmlEdit<'a>>, Error> {
     let edit = edit(ruby, this)?;
     Ok((edit.node_type()? == NodeType::Element).then_some(edit))
 }

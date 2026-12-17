@@ -84,11 +84,24 @@ pub fn account_growth_of(ruby: &crate::bridge::rb::Ruby, doc: &DocHandle) {
     }
 }
 
+/// Give back to the GC the document-order index an edit of `doc` dropped:
+/// [`account_kept_order`] reported it, and no growth report would follow, so
+/// the GC (and `ObjectSpace.memsize_of`, which counts what was reported)
+/// went on counting it until the document next grew. Measured afresh, once
+/// per index an XPath evaluate built - small beside that evaluate's walk.
+///
+/// Called once the edit's write is over, since the report may run a
+/// collection: like [`account_document`], with the Document held (`doc`)
+/// and no borrowed Ruby String held.
+pub fn account_dropped_order(ruby: &crate::bridge::rb::Ruby, doc: &DocHandle) {
+    account_data(ruby, doc.data(), doc.external());
+}
+
 /// Tell the GC about the document-order index a read of `rb_doc` built - an
 /// XPath evaluate, which reads whether it built one in its own read, before
 /// and after the walk (`bridge::xpath`'s `Cx::run`). The index is kept
-/// across evaluates, as the arena is, so it is reported as the arena is; an
-/// edit drops it, and the next report gives it back.
+/// across evaluates, as the arena is, so it is reported as the arena is; the
+/// edit that drops it gives it back ([`account_dropped_order`]).
 ///
 /// Called once the evaluate's read is over, since the report may run a
 /// collection: like [`account_document`], with `rb_doc` on the caller's stack

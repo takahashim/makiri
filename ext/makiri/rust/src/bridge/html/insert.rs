@@ -27,9 +27,14 @@ impl Adoption<'_> {
     /// the whole reads as a move, and drop that document's indexes, which
     /// still list it. A fragment gives up its children (the DOM leaves a
     /// spliced one empty); anything else leaves its parent. Recorded before
-    /// the change (`record_edit_in`). The source's write ends with this.
-    fn finish(mut self) {
+    /// the change (`record_edit_in`). The source's write ends with this;
+    /// true when the edit dropped the source's document-order index, which
+    /// the caller then gives back ([`account_dropped_order`]).
+    ///
+    /// [`account_dropped_order`]: crate::bridge::wrapper::account_dropped_order
+    fn finish(mut self) -> bool {
         record_edit_in(self.src_document, EditKind::ChildList);
+        let dropped = self.source.parsed().has_doc_order();
         let mut d = self.source.edit();
         let n = d.node(self.src);
         if n.node_type() == NodeType::DocumentFragment {
@@ -37,6 +42,7 @@ impl Adoption<'_> {
         } else if n.parent().is_some() {
             d.detach(self.src);
         }
+        dropped
     }
 }
 
@@ -140,9 +146,13 @@ pub fn insert(
     let Some(adoption) = adoption else {
         return Ok(rb_incoming);
     };
-    adoption.finish();
+    let src_document = adoption.src_document;
+    let dropped = adoption.finish();
     /* The document that grew is the receiver's, by the copy; the original's
-     * only lost a link. */
+     * only lost a link, and its document-order index if it kept one. */
     crate::bridge::wrapper::account_growth(ruby, document)?;
+    if dropped {
+        crate::bridge::wrapper::account_dropped_order(ruby, src_document);
+    }
     wrap_html_node(ruby, placed, document)
 }

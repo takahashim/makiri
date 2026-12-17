@@ -90,4 +90,14 @@ RSpec.describe "XPath document order kept by an HTML document" do
     doc.at_css("ul").add_child(doc.create_element("li"))
     expect(ObjectSpace.memsize_of(doc)).to be < built
   end
+
+  it "takes the index back when a node is moved out to another document" do
+    require "objspace"
+    doc = Makiri::HTML(html)
+    union(doc)
+    built = ObjectSpace.memsize_of(doc)
+    other = Makiri::HTML("<p></p>")
+    other.at_css("p").add_child(doc.at_css("li"))
+    expect(ObjectSpace.memsize_of(doc)).to be < built
+  end
 end
