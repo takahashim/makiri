@@ -474,9 +474,9 @@ counts `nupur_sys`'s `Value` and `Root` as Ruby values, as it does Nupur's.
 
 Everything else therefore holds typed values, and `TypedType::wrap` is safe
 for that reason: it takes `&Ruby`, and a payload keeps no Ruby value, since
-its roots are slots. `bridge/` itself is `#![forbid(unsafe_code)]` from its
-root down: every `unsafe` that reads Ruby's memory or calls its C is
-`nupur`'s.
+its roots are slots. The extension itself is `#![forbid(unsafe_code)]` from
+its `lib.rs` down: every `unsafe` that reads Ruby's memory or calls its C is
+`nupur`'s, `Init_makiri`'s included (`nupur::init!` writes it).
 
 ## Document guards
 

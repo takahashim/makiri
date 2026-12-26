@@ -10,7 +10,10 @@
 //! No SYMBOL here carries the C ABI's `mkr_` prefix any more: the crate exports only
 //! `Init_makiri` (and `ruby_abi_version`), so every item is named as Rust.
 
-#![deny(unsafe_code)]
+/* No `unsafe` here at all, and no `allow` can bring one back: what touches
+ * Ruby's memory or calls its C is Nupur's (`Init_makiri` included, written
+ * by `nupur::init!`), and what is not is the engine's or falloc's. */
+#![forbid(unsafe_code)]
 /* An `Err` of a Ruby error is never dropped: `Error::rescue` handles the
  * classes it names and hands every exit back. `forbid`, so no `allow`
  * reopens the rule. */

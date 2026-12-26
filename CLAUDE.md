@@ -115,8 +115,8 @@ When a rule here changes, change its reasoning there in the same commit.
 - **A raw `VALUE` and `rb_sys::` stay in `nupur_sys`**, the one crate that
   depends on rb-sys; it re-exports no `VALUE` and no C function, so Nupur
   holds a value as `nupur_sys::value::Value` (a slot's as `Root`).
-  `bridge/` is `#![forbid(unsafe_code)]`; every `unsafe` that touches Ruby
-  is `nupur`'s.
+  The extension is `#![forbid(unsafe_code)]` from its `lib.rs`; every
+  `unsafe` that touches Ruby is `nupur`'s.
 - **A Document's content is reached only through a guard** (`bridge::dom`
   over `doc_cell`): an edit while a read is held is `Makiri::Error`, a read
   during an edit is `InternalError`, and an edit of two documents takes both

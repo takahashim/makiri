@@ -282,15 +282,18 @@ as is the wrap-then-store constructor; a raise becomes `Err` there.
 
 These gates hold the boundary:
 
-- `rake unsafe:boundaries`. The crate denies `unsafe_code` (`lib.rs`), so
-  every file that needs it carries an `allow`, and the script holds each
-  one's count exactly: a new file fails even where a parent module's `allow`
-  kept rustc quiet. It also counts every `forbid` file. `rake unsafe:fix`
-  rewrites both records from the tree, but not the `static mut` table.
+- `rake unsafe:boundaries`. The extension forbids `unsafe_code` at its root
+  (`lib.rs`), so none of its files can use any. In the crates that need some
+  (falloc, the engine's `no_unwind` check build, the Lexbor reference), every
+  file that does carries an `allow`, and the script holds each one's count
+  exactly: a new file fails even where a parent module's `allow` kept rustc
+  quiet. It also counts every `forbid` file. `rake unsafe:fix` rewrites both
+  records from the tree, but not the `static mut` table.
 - `bridge/**` and `glue/**` are fully safe: their module roots carry
   `#![forbid(unsafe_code)]`, as the engine's root does for the whole engine.
-  The gate pins the roots in `FORBID_ROOTS` (`bridge`, `glue` and the
-  engine's `css_match`, `selectors`, `xml` and `xpath`).
+  The gate pins the roots in `FORBID_ROOTS` (the extension's `lib.rs`,
+  `bridge`, `glue` and the engine's `css_match`, `selectors`, `xml` and
+  `xpath`).
 - rb-sys is `nupur_sys`'s alone among the shipped crates: the extension,
   the engine and Nupur do not depend on it, so none can name Ruby's C API,
   and `nupur_sys` re-exports no C function and no `VALUE`. (Nupur's test
