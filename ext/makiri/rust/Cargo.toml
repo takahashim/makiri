@@ -42,7 +42,7 @@ exclude = ["fuzz", "lints", "reference"]
 # copy in `vendor/nupur` was taken at (`rakelib/nupur.rake`; `rake dylint`
 # holds the two together); Makiri's own are `lints/`.
 libraries = [
-  { git = "https://github.com/takahashim/nupur", rev = "1f5cda3b9bf5f7092d474363ec0d31f3abdf0fd7", pattern = "lints/nupur_lints" },
+  { git = "https://github.com/takahashim/nupur", rev = "274d1dbd7b061c1955151d76d781bedc36a734ce", pattern = "lints/nupur_lints" },
   { path = "lints/makiri_lints" },
 ]
 

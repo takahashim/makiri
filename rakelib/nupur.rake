@@ -23,8 +23,8 @@ require "open3"
 require "shellwords"
 
 # ---- the extension's settings ----
-NUPUR_TAG = "v0.20.0"
-NUPUR_COMMIT = "1f5cda3b9bf5f7092d474363ec0d31f3abdf0fd7"
+NUPUR_TAG = "v0.22.0"
+NUPUR_COMMIT = "274d1dbd7b061c1955151d76d781bedc36a734ce"
 # The extension's crate (cargo's -p) and a source file of it to touch, so a
 # lint run checks it afresh.
 NUPUR_LINT_PACKAGE = "makiri_rs"
