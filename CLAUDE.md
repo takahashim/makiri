@@ -88,16 +88,19 @@ When a rule here changes, change its reasoning there in the same commit.
   `unguarded_no_unwind_site`). The `self_test` site must be the one left,
   or the check is not live. No `fmt` in post-catch code, no abort call.
 - **A VALUE a wrapped object keeps alive is one of its slots** (`nupur::typed`),
-  written once by `wrap(ruby, Birth { .. })` and marked pinned. Three objects
-  have one slot each (a node wrapper, a Document, a NodeSet); every other
-  kept value is a hidden ivar. A payload holds no Ruby value, and no Ruby
-  value lives where the stack scan cannot see it (`ruby_value_on_heap`).
+  written once by `wrap(ruby, Birth::new(..))` and marked pinned. A node
+  wrapper and a NodeSet have one slot each (their Document), a Document its
+  node table in a table slot; every other kept value is a hidden ivar. A
+  payload is `Send`, so it holds no Ruby value, and no Ruby value lives
+  where the stack scan cannot see it (`ruby_value_on_heap`).
 - **A payload is reached only through a `typed::Typed` handle**, which holds
   its object until the last borrow. There is no `&Value -> &T`; a type check
   that borrows nothing is `ensure`. An embedded payload (`NodeData`) is read
   by copy (`read`), never borrowed across an allocation. Memory reported to
-  the GC goes through a `typed::External`, and `nupur`'s free callback gives
-  it back.
+  the GC goes through the object's `typed::External` (`Typed::external()`),
+  and `nupur`'s free callback gives it back; `memsize_of` counts what was
+  reported, so an edit that drops the order index reports again
+  (`account_dropped_order`).
 - **Every C call that can raise is a wrapper in `vendor/nupur/src/raw/`, run under
   `rb_protect` through `raw::call`, returning `Result`.** The C call is
   `nupur_sys::raising`'s, which takes the `&Protected` only `call` lends.
@@ -135,7 +138,10 @@ When a rule here changes, change its reasoning there in the same commit.
 - **No argument is converted.** A string argument is a `String`, a name a
   `String` or `Symbol`; anything else is `TypeError`. Makiri runs none of the
   caller's Ruby (`runs_callers_ruby`); `NodeSet#each`'s `yield` and
-  `XML::Namespace.new` are the two allowed.
+  `XML::Namespace.new` are the two allowed. Two more are allowed where they
+  happen: an encoding looked up by name may `require` it, and the
+  definitions `Init_makiri` makes run the loading program's `inherited` /
+  `method_added` / `const_added` hooks.
 - The C-era hardening flags and UBSan are gone, not relaxed: there is no C.
 
 ### In the engine (`engine_rules.md`)

@@ -257,9 +257,10 @@ of the shipped binary.
 The glue's Ruby-side storage is Ruby's xmalloc, not falloc (see
 `engine_rules.md`). falloc's `try_box` holds an `unsafe` block, because a
 fallible `Box<T>` has no stable safe spelling; that is why falloc is a crate
-of its own. Outside Nupur the only others are `Init_makiri`'s call to
-`run_init` (`src/init.rs`) and the `rake no_unwind` check build's sites
-(`engine/src/no_unwind.rs`); `rake unsafe:boundaries` counts each.
+of its own. Outside Nupur the only other `unsafe` is at the `rake no_unwind`
+check build's sites (`engine/src/no_unwind.rs`): `Init_makiri` is written
+by `nupur::init!`, whose one `unsafe` is Nupur's. `rake unsafe:boundaries`
+counts each.
 
 ## The engine boundary
 

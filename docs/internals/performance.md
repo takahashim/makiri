@@ -274,7 +274,7 @@ uses a throwaway context and does not cache.
 Every Document reports its arena to the GC (`account_document`;
 `new_html_document` / `new_xml_document` call its `account_data` through the
 new Document's handle, before the Document is shown). The free callback takes
-the report back, through `Payload::reported_external`.
+the report back: it reads what the Document's `External` reported.
 
 Neither arena, HTML or XML, is an `xmalloc`, so without the report Ruby sees a
 parsed Document as ~56 bytes, and memory pressure triggers NO collection.

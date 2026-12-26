@@ -160,6 +160,19 @@ the way an allow with its reason:
   `rb_yield`);
 - `XML::Namespace.new` (`rb::call::call_method`, over `rb_funcallv`).
 
+Two other kinds of call can run Ruby that Makiri does not own; each is an
+allow at its function:
+
+- an encoding looked up by name (`encoding::Encoding::find`, the
+  `encoding:` keyword and a declared encoding), which may `require` an
+  encoding not loaded yet; no guard and no borrowed String is held across
+  it;
+- the definitions `Init_makiri` makes (classes, methods, constants), which
+  run the `inherited`, `method_added` and `const_added` hooks the loading
+  program already defined. The allow is on each function the definitions
+  are split into, not on their modules: a module of `glue/` also holds
+  method bodies, which the lint must still check.
+
 A registered method's parameters are held to the rule by type:
 `bridge::rb::TryConvert` exists only for `Value`, `bool` and Makiri's
 receiver types (`HtmlSelf`, `XmlSelf`, `XPathCtxSelf`, `NodeSetSelf`), so a
