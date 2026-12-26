@@ -34,6 +34,11 @@ ignore = true
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# The copy of Nupur is a path dependency with no `version`, as Nupur asks: a
+# copy that `nupur:try` puts in place may carry another version, which a
+# `version` would refuse. A path wildcard is allowed only in an unpublished
+# crate (`publish = false`, as makiri_rs is); a registry one stays denied.
+allow-wildcard-paths = true
 
 # crates.io alone: no other registry, no git dependency.
 [sources]
