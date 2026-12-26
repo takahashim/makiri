@@ -33,8 +33,9 @@ fn parse_limits(ruby: &Ruby, h: Option<RHash>) -> Result<ParseLimits, Error> {
     /* Any other keyword is `ArgumentError`, as every method's is. `nil` is
      * the default, as the documented `max_bytes: nil` says - and as
      * `max_tree_depth: nil` is on the HTML side. */
-    let kw = crate::bridge::args::Kwargs::from_scan(h).only(ruby, &["max_bytes"])?;
-    let Some(v) = kw.value(ruby, "max_bytes")? else {
+    let kw =
+        crate::bridge::args::Kwargs::from_scan(h).only(ruby, [&crate::glue::kwargs::MAX_BYTES])?;
+    let Some(v) = kw.value(&crate::glue::kwargs::MAX_BYTES)? else {
         return Ok(limits);
     };
     /* An actual Integer, not merely something convertible: a Float (1.5) is a
@@ -121,6 +122,14 @@ fn doc_fragment(ruby: &Ruby, rb_self: Value, source: Value) -> Result<Value, Err
 
 /// The XML Document surface. From `Init_makiri`; the class itself is defined
 /// with the rest of the hierarchy in `init`.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 pub fn init_xml_doc(ruby: &Ruby) -> Result<(), Error> {
     let doc = CLASS_XML_DOCUMENT.defined(ruby)?;
 

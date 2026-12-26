@@ -29,6 +29,14 @@ impl GivenEncoding {
     /// The encoding `name` names, or None for a name neither Ruby nor the
     /// Encoding Standard knows. May autoload a Ruby encoding - see
     /// [`Encoding::find`], whose `Err` (not an unknown name) is passed on.
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        allow(
+            runs_callers_ruby,
+            reason = "looking an encoding up by name may load it (a require); no guard and no borrowed \
+                      String bytes are held across the lookup"
+        )
+    )]
     pub fn resolve(ruby: &Ruby, name: &[u8]) -> Result<Option<GivenEncoding>, Error> {
         Ok(Encoding::find(ruby, name)?
             .map(GivenEncoding::Ruby)

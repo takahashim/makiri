@@ -46,7 +46,7 @@ use crate::bridge::rb::{prelude::*, Error, Ruby, Value};
 use crate::bridge::ruby::makiri_error;
 
 use crate::bridge::node_wrap::wrap_doc_node;
-use crate::bridge::typed::{Birth, Payload, Typed, TypedType};
+use crate::bridge::typed::{Birth, Payload, Shared, Typed, TypedType};
 use crate::bridge::wrapper::{node_word_in, DocKind, NodeWord, NotInDocument};
 use crate::init::{CLASS_DOCUMENT, CLASS_NODE, CLASS_NODE_SET};
 
@@ -57,8 +57,8 @@ mod index;
 mod storage;
 
 use index::Index;
-use storage::NodeVec;
 pub use storage::PushError;
+use storage::{NodeVec, Report};
 
 /// Only the node array is mutable, and only it is behind the cell.
 ///
@@ -84,25 +84,13 @@ pub struct NodeSet {
 }
 
 impl Payload for NodeSet {
-    fn memsize(&self) -> usize {
-        let base = core::mem::size_of::<Self>();
-        /* Advisory only, so a busy cell just reports the header. */
-        match self.nodes.try_borrow() {
-            Ok(nodes) => base.saturating_add(
-                nodes
-                    .capacity()
-                    .saturating_mul(core::mem::size_of::<NodeWord>()),
-            ),
-            Err(_) => base,
-        }
-    }
+    /// Read and filled through `&NodeSet`: the node array is a cell, whose
+    /// borrow is held across no call that runs the caller's Ruby.
+    type Access = Shared;
 
-    /// What the heap's growth reported, which the free callback gives back,
-    /// as a Document's arena report is. Read without a borrow: the set is
-    /// being freed, so nothing holds one.
-    fn reported_external(&self) -> usize {
-        self.nodes.try_borrow().map_or(0, |n| n.reported.reported())
-    }
+    /* The default size, the header alone: the heap's bytes are what the set
+     * reported through its `External`, which `nupur` adds - and gives back
+     * when the set is freed, as a Document's arena report is. */
 }
 
 /// A NodeSet's type: [`NodeSet`], and in slot 0 the Document whose nodes it
@@ -160,23 +148,23 @@ impl NodeSet {
     /// Append a node to a set this module built or checked; see [`Fill`]. `Err`
     /// only for the fail-closed refusals (size cap, busy) and a failed growth.
     #[inline]
-    fn try_push(&self, ruby: &crate::bridge::rb::Ruby, node: NodeWord) -> Result<(), PushError> {
+    fn try_push(&self, gc: Report<'_>, node: NodeWord) -> Result<(), PushError> {
         let Ok(mut nodes) = self.nodes.try_borrow_mut() else {
             return Err(PushError::Busy);
         };
-        nodes.push(ruby, node)
+        nodes.push(gc, node)
     }
 
     /// [`NodeVec::extend`] on a set this module built or checked.
     fn try_extend(
         &self,
-        ruby: &crate::bridge::rb::Ruby,
+        gc: Report<'_>,
         nodes: impl Iterator<Item = NodeWord>,
     ) -> Result<(), PushError> {
         let Ok(mut set) = self.nodes.try_borrow_mut() else {
             return Err(PushError::Busy);
         };
-        set.extend(ruby, nodes)
+        set.extend(gc, nodes)
     }
 }
 
@@ -205,14 +193,14 @@ fn node_set_new(ruby: &Ruby, document: Value) -> Result<Typed<NodeSet, 1>, Error
     let kind = DocKind::of(document);
     NODE_SET_TYPE.wrap(
         ruby,
-        Birth {
-            klass: CLASS_NODE_SET.defined(ruby)?,
-            data: NodeSet {
+        Birth::new(
+            CLASS_NODE_SET.defined(ruby)?,
+            NodeSet {
                 kind,
                 nodes: RefCell::new(NodeVec::new()),
             },
-            roots: [document],
-        },
+            [document],
+        ),
     )
 }
 
@@ -245,7 +233,15 @@ impl FreshSet {
     fn fill<'a>(&'a self, ruby: &'a Ruby) -> Fill<'a> {
         Fill {
             set: self.set(),
+            gc: self.report(ruby),
+        }
+    }
+
+    /// What a growth of this set is reported with: its own `External`.
+    fn report<'a>(&'a self, ruby: &'a Ruby) -> Report<'a> {
+        Report {
             ruby,
+            external: self.0.external(),
         }
     }
 
@@ -254,7 +250,7 @@ impl FreshSet {
     /// set nothing else can reach yet.
     fn with_room(&self, ruby: &Ruby, room: usize) -> Result<std::cell::RefMut<'_, NodeVec>, Error> {
         let mut w = self.set().write()?;
-        w.reserve(ruby, room)?;
+        w.reserve(self.report(ruby), room)?;
         Ok(w)
     }
 
@@ -265,10 +261,10 @@ impl FreshSet {
         ruby: &Ruby,
         document: Value,
         room: usize,
-        fill: impl FnOnce(&mut NodeVec) -> Result<(), Error>,
+        fill: impl FnOnce(&mut NodeVec, Report<'_>) -> Result<(), Error>,
     ) -> Result<Value, Error> {
         let result = FreshSet::new(ruby, document)?;
-        fill(&mut *result.with_room(ruby, room)?)?;
+        fill(&mut *result.with_room(ruby, room)?, result.report(ruby))?;
         Ok(result.value())
     }
 }
@@ -277,7 +273,7 @@ impl FreshSet {
 /// VALUE is a NodeSet" check is made once per set rather than once per node.
 struct Fill<'a> {
     set: &'a NodeSet,
-    ruby: &'a Ruby,
+    gc: Report<'a>,
 }
 
 impl Fill<'_> {
@@ -285,12 +281,12 @@ impl Fill<'_> {
     /// refusals and a failed growth.
     #[inline]
     fn push(&self, node: NodeWord) -> Result<(), PushError> {
-        self.set.try_push(self.ruby, node)
+        self.set.try_push(self.gc, node)
     }
 
     /// Append every node of `nodes` (see [`push`](Self::push)).
     fn extend(&self, nodes: impl Iterator<Item = NodeWord>) -> Result<(), PushError> {
-        self.set.try_extend(self.ruby, nodes)
+        self.set.try_extend(self.gc, nodes)
     }
 }
 
@@ -384,11 +380,11 @@ impl NodeSetSelf {
 
     /// A new set of at most `len` nodes from `beg`.
     fn take(&self, ruby: &Ruby, beg: usize, len: usize) -> Result<Value, Error> {
-        FreshSet::build(ruby, self.document(), len, |w| {
+        FreshSet::build(ruby, self.document(), len, |w, gc| {
             let mine = self.read()?;
             let tail = mine.as_slice().get(beg..).unwrap_or_default();
             for &n in &tail[..len.min(tail.len())] {
-                w.push(ruby, n)?;
+                w.push(gc, n)?;
             }
             Ok(())
         })
@@ -435,12 +431,12 @@ impl NodeSetSelf {
     /// `self | other`: the union, deduped, self first.
     pub fn union(&self, ruby: &Ruby, other: &NodeSet) -> Result<Value, Error> {
         let room = self.count()?.saturating_add(other.count()?);
-        FreshSet::build(ruby, self.document(), room, |w| {
+        FreshSet::build(ruby, self.document(), room, |w, gc| {
             let (mine, theirs) = (self.read()?, other.read()?);
             let mut seen = Index::empty(mine.len() + theirs.len());
             for &n in mine.as_slice().iter().chain(theirs.as_slice()) {
                 if seen.insert(n, w.as_slice()) {
-                    w.push(ruby, n)?;
+                    w.push(gc, n)?;
                 }
             }
             Ok(())
@@ -450,10 +446,10 @@ impl NodeSetSelf {
     /// `self + other`: the concatenation, duplicates kept.
     pub fn concat(&self, ruby: &Ruby, other: &NodeSet) -> Result<Value, Error> {
         let room = self.count()?.saturating_add(other.count()?);
-        FreshSet::build(ruby, self.document(), room, |w| {
+        FreshSet::build(ruby, self.document(), room, |w, gc| {
             let (mine, theirs) = (self.read()?, other.read()?);
             for &n in mine.as_slice().iter().chain(theirs.as_slice()) {
-                w.push(ruby, n)?;
+                w.push(gc, n)?;
             }
             Ok(())
         })
@@ -462,7 +458,7 @@ impl NodeSetSelf {
     /// `&` ([`Membership::In`]) and `-` ([`Membership::NotIn`]): each node of
     /// self with that membership in `other`, deduped, in self's order.
     pub fn filter(&self, ruby: &Ruby, other: &NodeSet, keep: Membership) -> Result<Value, Error> {
-        FreshSet::build(ruby, self.document(), self.count()?, |w| {
+        FreshSet::build(ruby, self.document(), self.count()?, |w, gc| {
             let (mine, theirs) = (self.read()?, other.read()?);
             let theirs_index = Index::build(theirs.as_slice());
             let mut seen = Index::empty(mine.len());
@@ -471,7 +467,7 @@ impl NodeSetSelf {
                     continue;
                 }
                 if seen.insert(n, w.as_slice()) {
-                    w.push(ruby, n)?;
+                    w.push(gc, n)?;
                 }
             }
             Ok(())
@@ -491,7 +487,7 @@ pub fn node_set_of_nodes(
     document: Value,
     nodes: impl Iterator<Item = Value>,
 ) -> Result<Value, Error> {
-    FreshSet::build(ruby, document, 0, |w| {
+    FreshSet::build(ruby, document, 0, |w, gc| {
         let refused = || {
             Error::new(
                 crate::bridge::rb::Builtin::ArgumentError,
@@ -506,7 +502,7 @@ pub fn node_set_of_nodes(
                 NotInDocument::Unusable(e) => e,
                 NotInDocument::Foreign => refused(),
             })?;
-            w.push(ruby, word)?;
+            w.push(gc, word)?;
         }
         Ok(())
     })

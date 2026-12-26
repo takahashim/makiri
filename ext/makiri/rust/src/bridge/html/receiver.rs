@@ -72,7 +72,7 @@ impl crate::bridge::rb::TryConvert for HtmlSelf {
         Ok(HtmlSelf {
             value,
             key,
-            document: doc_known(document),
+            document: doc_known(document)?,
         })
     }
 }

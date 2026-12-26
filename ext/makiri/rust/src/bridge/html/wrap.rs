@@ -62,7 +62,7 @@ impl crate::bridge::wrapper::NodeHandleSource for RawNode {
     }
 
     fn node_type(self, document: Value) -> Result<Option<NodeType>, Error> {
-        Ok(html_read(&doc_known(document))?
+        Ok(html_read(&doc_known(document)?)?
             .doc()
             .checked(self)
             .map(|n| n.node_type()))

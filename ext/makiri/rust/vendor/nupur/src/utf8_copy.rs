@@ -10,38 +10,10 @@
 //! bytes once they are checked.
 //!
 //! It depends on std alone, so Miri runs its tests without a Ruby (the
-//! Verify workflow's Miri job). A copy's heap allocation is fallible, and the extension's
-//! OOM sweep can fail it (`set_alloc_injector`).
+//! Verify workflow's Miri job). A copy's heap allocation is fallible
+//! (`heap`'s), and the extension's OOM sweep can fail it.
 
 #![allow(unsafe_code)]
-
-/// The function that answers whether the next heap copy fails, registered
-/// by an extension's OOM sweep ([`set_alloc_injector`]).
-#[cfg(feature = "alloc-inject")]
-static ALLOC_INJECTOR: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
-
-/// Register the OOM sweep's answer, once (nupur's `inject::install`, which
-/// registers the raise half with it); a second registration is ignored.
-#[cfg(feature = "alloc-inject")]
-pub(crate) fn set_alloc_injector(fails: fn() -> bool) {
-    let _ = ALLOC_INJECTOR.set(fails);
-}
-
-/// Room for exactly `len` more bytes in the empty `v`, or `false`: a heap
-/// copy's one allocation, which the OOM sweep can fail. The layer's other
-/// byte copy (`string::read_bytes`) reserves through it too, so the sweep
-/// sees that one as well.
-pub(crate) fn reserve_exact(v: &mut Vec<u8>, len: usize) -> bool {
-    #[cfg(feature = "alloc-inject")]
-    if ALLOC_INJECTOR.get().is_some_and(|fails| fails()) {
-        return false;
-    }
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "std's fallible reserve: this module depends on std alone, and the sweep's hook is above"
-    )]
-    v.try_reserve_exact(len).is_ok()
-}
 
 /// Up to this many bytes a copy lives inline, on the stack: a short argument
 /// - a name, a query - allocates nothing.
@@ -150,7 +122,10 @@ impl Utf8Copy {
             Bytes::Inline { len: n, buf }
         } else {
             let mut v = Vec::new();
-            if !reserve_exact(&mut v, len) || !src.append_into(&mut v) || v.len() != len {
+            if !crate::heap::reserve_exact(&mut v, len)
+                || !src.append_into(&mut v)
+                || v.len() != len
+            {
                 return Err(FillError::Copy(CopyError::Oom));
             }
             Bytes::Heap(v)

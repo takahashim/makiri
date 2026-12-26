@@ -19,6 +19,6 @@ mod read;
 
 pub use make::{
     binary_str, interned_utf8_trusting, utf8_str, utf8_str_filled, utf8_str_from_slices,
-    utf8_str_trusting, Unwritten,
+    utf8_str_trusting, utf8_strs_trusting, Unwritten,
 };
 pub use read::{read_bytes, read_utf8, read_utf8_within, to_utf8, NoRoom, ReadError, Transcode};

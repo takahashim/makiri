@@ -23,7 +23,7 @@ fn with_child_memo<R>(
     rb_doc: Value,
     f: impl FnOnce(&mut ChildPositionMemo, u64) -> R,
 ) -> Result<R, Error> {
-    let doc = doc_known(rb_doc);
+    let doc = doc_known(rb_doc)?;
     let d = doc.data();
     let version = d.edits.get().tree_version;
     let mut memo = d.child_memo.try_borrow_mut().map_err(|_| {

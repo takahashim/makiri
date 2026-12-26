@@ -2,10 +2,13 @@
 
 # Keep the parts of the extension that are meant to be ordinary Rust that way.
 #
-# The compiler holds the default: `lib.rs` denies `unsafe_code`, so a file that
-# wants unsafe must say `#![allow(unsafe_code)]` and that line shows up in
-# review. This script pins the result, the way it already pins
-# `static mut` - what the compiler cannot do is notice that an island grew.
+# The compiler holds the default. The extension's `lib.rs` forbids
+# `unsafe_code`, so no file of it can use unsafe at all; a crate that needs some
+# (falloc, the engine's no_unwind check build, the Lexbor reference) denies or
+# forbids it at its root, and a file there that wants unsafe must say
+# `#![allow(unsafe_code)]`, which shows up in review. This script pins the
+# result, the way it already pins `static mut` - what the compiler cannot do is
+# notice that an island grew.
 #
 # Why the count check runs over EVERY file rather than only the islands: an
 # `allow` propagates to child modules, so one on a module root would cover the
@@ -54,7 +57,6 @@ end
 UNSAFE_ISLANDS = {
   "engine/no_unwind.rs" => 2,
   "falloc/lib.rs" => 1,
-  "init.rs" => 1,
   "reference/lexbor/abi.rs" => 4,
   "reference/lexbor/adapter/arena_bytes.rs" => 14,
   "reference/lexbor/adapter/html/attrs.rs" => 19,
@@ -86,7 +88,7 @@ UNSAFE_ISLANDS = {
 # The subtree roots in FORBID_ROOTS make whole directories compiler-forbidden:
 # `forbid` is inherited, so a new file under `glue/` or `xpath/` cannot slip in
 # with an `allow`, however few its `unsafe`s.
-FORBID_ROOTS = %w[bridge/mod.rs glue/mod.rs engine/css_match/mod.rs engine/selectors/mod.rs
+FORBID_ROOTS = %w[lib.rs bridge/mod.rs glue/mod.rs engine/css_match/mod.rs engine/selectors/mod.rs
                   engine/xml/mod.rs engine/xpath/mod.rs].freeze
 
 FORBID_FILES = %w[
@@ -137,7 +139,7 @@ FORBID_FILES = %w[
   glue/query.rs glue/xml_doc.rs glue/xml_node/css.rs
   glue/xml_node/mod.rs glue/xml_node/mutate.rs glue/xml_node/ns.rs
   glue/xml_node/read.rs glue/xml_node/serialize.rs glue/xpath_context.rs
-  reference/gvl.rs reference/lexbor/contains_guard.rs
+  lib.rs reference/gvl.rs reference/lexbor/contains_guard.rs
 ].freeze
 
 UNSAFE_USE = /\bunsafe\s*(?:\{|fn\b|impl\b|trait\b|extern\b)/
@@ -186,8 +188,10 @@ end
 
 errors = []
 
-unless File.binread(File.join(RUST, "lib.rs")).include?("#![deny(unsafe_code)]")
-  errors << "lib.rs: must retain #![deny(unsafe_code)] - it is what makes the rest a ratchet"
+# The extension holds no unsafe at all: `forbid` at its root, which no inner
+# `allow` can lift (FORBID_ROOTS checks it too, by the attribute).
+unless File.binread(File.join(RUST, "lib.rs")).include?("#![forbid(unsafe_code)]")
+  errors << "lib.rs: must retain #![forbid(unsafe_code)] - the extension holds no unsafe"
 end
 # The engine forbids it outright, outside the one check build that calls an
 # undefined symbol (`no_unwind`).

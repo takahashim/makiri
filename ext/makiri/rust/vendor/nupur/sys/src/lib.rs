@@ -14,6 +14,24 @@
 //! names are re-exported, and no C function and no `VALUE`, so those rules
 //! are types rather than lints.
 //!
+//! What a raising wrapper takes of its caller is in its module
+//! ([`raising`]): `total` (the types are all of it), `guarded` (the wrapper
+//! checks a value's state itself and answers [`state::Refused`]), `runs_ruby`
+//! (the caller's Ruby runs) and `contract` (`unsafe`).
+//!
+//! The proofs a wrapper takes beside the tokens are types too: the kinds of
+//! a value, proved once ([`kind`]); a pointer with its length, a name, a
+//! method's function ([`c_args`]); a hidden ivar's name ([`ivar`]); and an
+//! integer in C's width, converted in one module ([`int`]).
+//!
+//! Over the wrappers, what holds an invariant across several calls: where
+//! Ruby calls in, and a failure leaves ([`entry`]); a TypedData type's
+//! `rb_data_type_t` and GC callbacks ([`data_type`]), and its objects whole
+//! ([`typed`]); an object hidden from Ruby and shown once by value
+//! ([`hidden::Hidden`]); a String's bytes lent ([`bytes`]), or written
+//! before it is shown ([`unfilled`]); a stack of values for a run of calls
+//! ([`value_stack`]); and a class kept for the process ([`rooted`]).
+//!
 //! The crate denies `unsafe_code`, and the files that need it carry an
 //! `allow` each, as Nupur does.
 #![deny(unsafe_code)]
@@ -45,16 +63,27 @@
  * slot's `value::Root`), never as an integer. */
 pub use rb_sys::{
     rb_encoding, ruby_coderange_type, ruby_econv_flag_type, ruby_encoding_consts, ruby_value_type,
-    size_t, ssize_t, st_retval, ID, RUBY_API_VERSION_MAJOR, RUBY_API_VERSION_MINOR, RUBY_DATA_FUNC,
+    size_t, ssize_t, st_retval, RUBY_API_VERSION_MAJOR, RUBY_API_VERSION_MINOR,
 };
 
+pub mod bytes;
+pub mod c_args;
 pub mod data_type;
+pub mod entry;
+pub mod hidden;
 pub mod int;
+pub mod ivar;
+pub mod kind;
 pub mod no_unwind;
 pub mod non_raising;
 pub mod protect;
 pub mod raising;
+pub mod rooted;
+pub mod state;
+pub mod typed;
+pub mod unfilled;
 pub mod value;
+pub mod value_stack;
 
 /* `rake dylint`'s self-test: what the lints must report here. */
 #[cfg(nupur_sys_lint_probe)]

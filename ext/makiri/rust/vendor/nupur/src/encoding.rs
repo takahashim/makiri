@@ -1,12 +1,10 @@
 //! A Ruby encoding, as the layer reads and converts Strings by it.
 
-#![allow(unsafe_code)]
-#![allow(clippy::missing_safety_doc)]
+#![forbid(unsafe_code)]
 
 use core::ffi::c_int;
 use core::sync::atomic::{AtomicI32, Ordering};
 
-use crate::rb::value::AsSys;
 use crate::rb::{Error, RString};
 
 /// A Ruby encoding - of a String, or resolved from a name or an `Encoding`.
@@ -15,7 +13,7 @@ use crate::rb::{Error, RString};
 /// "which encodings are already UTF-8 bytes" rules live. Ruby's encodings are
 /// process-lifetime objects, so a value of this type stays valid.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Encoding(*mut nupur_sys::rb_encoding);
+pub struct Encoding(nupur_sys::non_raising::Enc);
 
 /* The indices of Ruby's three builtin encodings - the ones whose text is read
  * as UTF-8 bytes - asked once, at `Init_` ([`init`]), and only read after.
@@ -31,7 +29,7 @@ static USASCII: AtomicI32 = AtomicI32::new(-1);
 static ASCII8BIT: AtomicI32 = AtomicI32::new(-1);
 
 /// Whether `index` is the builtin encoding `builtin` holds the index of.
-#[inline]
+#[inline(always)]
 fn is_builtin(builtin: &AtomicI32, index: c_int) -> bool {
     builtin.load(Ordering::Relaxed) == index
 }
@@ -40,14 +38,11 @@ fn is_builtin(builtin: &AtomicI32, index: c_int) -> bool {
 /// `rb::method::run_init` does, before the extension's own `Init_` code.
 pub(crate) fn init(ruby: &crate::rb::Ruby) {
     let gvl = ruby.sys();
-    // SAFETY: at `Init_`; each returns a constant.
-    let (utf8, usascii, ascii8bit) = unsafe {
-        (
-            nupur_sys::non_raising::rb_utf8_encindex(gvl),
-            nupur_sys::non_raising::rb_usascii_encindex(gvl),
-            nupur_sys::non_raising::rb_ascii8bit_encindex(gvl),
-        )
-    };
+    let (utf8, usascii, ascii8bit) = (
+        nupur_sys::non_raising::rb_utf8_encindex(gvl),
+        nupur_sys::non_raising::rb_usascii_encindex(gvl),
+        nupur_sys::non_raising::rb_ascii8bit_encindex(gvl),
+    );
     UTF8.store(utf8, Ordering::Relaxed);
     USASCII.store(usascii, Ordering::Relaxed);
     ASCII8BIT.store(ascii8bit, Ordering::Relaxed);
@@ -58,7 +53,7 @@ pub(crate) fn init(ruby: &crate::rb::Ruby) {
 /// which [`Encoding::is_utf8_ascii_or_binary`] and a String's own
 /// ([`RString::reads_as_utf8_bytes`](crate::rb::RString::reads_as_utf8_bytes))
 /// both ask.
-#[inline]
+#[inline(always)]
 pub(crate) fn reads_as_utf8_index(index: c_int) -> bool {
     [&UTF8, &USASCII, &ASCII8BIT]
         .iter()
@@ -66,13 +61,13 @@ pub(crate) fn reads_as_utf8_index(index: c_int) -> bool {
 }
 
 /// Whether the encoding of index `index` is UTF-8.
-#[inline]
+#[inline(always)]
 pub(crate) fn is_utf8_index(index: c_int) -> bool {
     is_builtin(&UTF8, index)
 }
 
 /// Whether the encoding of index `index` is ASCII-8BIT.
-#[inline]
+#[inline(always)]
 pub(crate) fn is_ascii8bit_index(index: c_int) -> bool {
     is_builtin(&ASCII8BIT, index)
 }
@@ -108,22 +103,19 @@ impl Unconvertible {
 impl Encoding {
     /// The encoding's name, as Ruby spells it.
     pub fn name(self) -> &'static [u8] {
-        // SAFETY: a live encoding's name is a NUL-terminated C string that
-        // lives as long as the encoding, which is the process.
-        unsafe { core::ffi::CStr::from_ptr((*self.0).name) }.to_bytes()
+        self.0.name().to_bytes()
     }
 
     /// The encoding `str` is tagged with.
     pub fn of(str: RString) -> Encoding {
-        // SAFETY: a live String, by type; reading its tag runs no Ruby.
-        Encoding(unsafe { nupur_sys::non_raising::enc_get_of_string(str.as_sys()) })
+        /* Reading a String's tag runs no Ruby. */
+        Encoding(nupur_sys::non_raising::string_encoding(str.proof()))
     }
 
     /// UTF-8. Takes the token, as every C call of the layer that has no Ruby
     /// value to show for the GVL does.
     pub fn utf8(ruby: &crate::rb::Ruby) -> Encoding {
-        // SAFETY: Ruby's immutable global encoding.
-        Encoding(unsafe { nupur_sys::non_raising::rb_utf8_encoding(ruby.sys()) })
+        Encoding(nupur_sys::non_raising::utf8_encoding(ruby.sys()))
     }
 
     /// The encoding Ruby knows by `name`, or None for a name it does not
@@ -139,6 +131,13 @@ impl Encoding {
     /// Any other `Err` is passed on: what reaches the autoload - a thread
     /// kill, a `throw`, `NoMemoryError` - is not an answer about the name,
     /// and read as one it would be lost (a kill's thread would run on).
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        expect(
+            runs_callers_ruby,
+            reason = "a name's encoding may be loaded (a require): the caller's Ruby; each caller allows it"
+        )
+    )]
     pub fn find(ruby: &crate::rb::Ruby, name: &[u8]) -> Result<Option<Encoding>, crate::rb::Error> {
         if name.is_empty() {
             return Ok(None);
@@ -147,7 +146,7 @@ impl Encoding {
             return Ok(None);
         };
         use crate::rb::Builtin::{ArgumentError, LoadError};
-        match crate::raw::keeping_errinfo(|| crate::raw::enc_find(ruby, &c)) {
+        match crate::raw::keeping_errinfo(ruby.sys(), || crate::raw::enc_find(ruby, &c)) {
             Ok(found) => Ok(found),
             Err(e) => {
                 e.rescue(ruby, &[LoadError, ArgumentError])?;
@@ -156,16 +155,13 @@ impl Encoding {
         }
     }
 
-    /// An encoding from Ruby's pointer to it.
-    ///
-    /// # Safety
-    /// `p` is one of Ruby's encodings (which live for the process).
-    pub(crate) unsafe fn from_raw(p: *mut nupur_sys::rb_encoding) -> Encoding {
-        Encoding(p)
+    /// An encoding Ruby answered with.
+    pub(crate) fn from_sys(e: nupur_sys::non_raising::Enc) -> Encoding {
+        Encoding(e)
     }
 
-    /// The raw encoding, for a C call of the layer's that takes one.
-    pub(crate) fn as_raw(self) -> *mut nupur_sys::rb_encoding {
+    /// The encoding, for a C call of the layer's that takes one.
+    pub(crate) fn proof(self) -> nupur_sys::non_raising::Enc {
         self.0
     }
 
@@ -182,9 +178,7 @@ impl Encoding {
     /// The encoding's index (`rb_enc_to_index`), as a String's flags carry
     /// it.
     fn index(self) -> c_int {
-        // SAFETY: one of Ruby's encodings, which live for the process; the
-        // read of its index field raises nothing.
-        unsafe { nupur_sys::non_raising::rb_enc_to_index(self.0) }
+        self.0.index()
     }
 
     /// UTF-8 or US-ASCII: text in it is already UTF-8, character for
@@ -212,6 +206,7 @@ impl Encoding {
     /// the reader that follows decides (`rb_str_encode` raises
     /// `InvalidByteSequenceError` or replaces). Allocating, so a raise
     /// (`NoMemoryError`) is returned.
+    #[inline(never)]
     pub(crate) fn relabel(self, str: RString) -> Result<RString, Error> {
         /* The copy is on this frame, where the conservative scan sees it. */
         let copy = crate::raw::str_dup(str)?;
@@ -231,6 +226,13 @@ impl Encoding {
 /// or the error Ruby's own lookup raises: `ArgumentError` for an unknown
 /// name. Anything else is a `TypeError` before the lookup, which would run
 /// its `to_str`.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    expect(
+        runs_callers_ruby,
+        reason = "rb_to_encoding loads a name's encoding: the caller's Ruby; each caller allows it"
+    )
+)]
 pub fn to_encoding(ruby: &crate::rb::Ruby, v: crate::rb::Value) -> Result<Encoding, Error> {
     use crate::rb::ReprValue;
     let v = if v.is_kind_of(ruby.class_encoding()) {

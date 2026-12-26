@@ -5,16 +5,24 @@
 //! then an error is an ordinary value, returned up through `?` with every
 //! destructor on the way run.
 //!
-//! Nothing here allocates either, of Rust's or of Ruby's, until then: a fixed
-//! message is a `&'static str`, a formatted one (`format_args!`) is written
-//! into a buffer the error holds inline (`crate::msg::Msg`), and the exception
-//! is made from either as it is raised, under `rb_protect` - so a failure to
-//! make it is Ruby's `NoMemoryError`, never an abort. An error can be made
+//! Nothing of Ruby's is allocated either, until then, and an error with a
+//! fixed message (a `&'static str`) allocates nothing at all. A formatted
+//! one (`format_args!`) is written into a buffer on the stack
+//! (`crate::msg::Msg`) and its bytes - as many as it has, at most
+//! `MSG_MAX` - kept on Rust's heap, by an allocation that may fail: when it
+//! does, the error is a `NoMemoryError` in the other's place, which is what
+//! making its exception would have raised. The exception is made from the
+//! message as it is raised, under `rb_protect` - so a failure to make it is
+//! Ruby's `NoMemoryError` too, never an abort. An error can be made
 //! anywhere, an edit's closure that must run no Ruby included.
+//!
+//! So an `Error` is small - a class and a message's handle, or a value:
+//! held inline, the message made every `Result<_, Error>` 280 bytes, and a
+//! recursive reader's frames with them, which a Fiber's stack ran out of
+//! at a nesting of 150.
 
 #![forbid(unsafe_code)]
 
-use core::ffi::c_int;
 use core::fmt;
 
 use super::ruby::Ruby;
@@ -62,9 +70,7 @@ macro_rules! builtins {
                 #[doc = concat!("`", stringify!($global), "`.")]
                 #[inline]
                 pub fn $method(&self) -> ExceptionClass {
-                    ExceptionClass::from_known(Value::from_sys(
-                        nupur_sys::non_raising::$global(self.sys()),
-                    ))
+                    ExceptionClass::from_proof(nupur_sys::non_raising::$global(self.sys()))
                 }
             )*
         }
@@ -124,33 +130,83 @@ impl From<ExceptionClass> for ErrorClass {
 /// What went wrong, as Ruby will see it.
 pub struct Error(Kind);
 
-#[allow(
-    clippy::large_enum_variant,
-    reason = "an Error holds its message inline (`crate::msg::Msg`), so it is never boxed"
-)]
+/* Small, which every `Result<_, Error>` is with it: the module's doc. */
+const _: () = assert!(core::mem::size_of::<Error>() <= 48);
+
 enum Kind {
     /// An exception of `class` with a message, made when it is raised.
     New(ErrorClass, Text),
     /// A `FrozenError` for `receiver`, made when it is raised: its message
-    /// worded without a call, as Ruby's own would call `#inspect`.
-    Frozen(Value, crate::msg::Msg),
+    /// worded without a call, as Ruby's own would call `#inspect`. The
+    /// receiver is here, not with the message on the heap: the GC sees it.
+    Frozen(Value, Held),
     /// An exception object - one a protected C call caught.
     Exception(Value),
     /// A non-local exit a protected call caught that is not an exception -
     /// a `throw`, a `break` or `return` out of a block, a thread kill - by
     /// its `rb_protect` state, resumed as it was.
-    Jump(c_int),
+    Jump(nupur_sys::protect::PendingExit),
 }
 
-/// The message of an exception not yet made: fixed, or formatted into a
-/// buffer held inline.
-#[allow(
-    clippy::large_enum_variant,
-    reason = "a formatted message is held inline (`crate::msg::Msg`), so it is never boxed"
-)]
+/// The message of an exception not yet made: fixed, or formatted and its
+/// bytes held on the heap.
 enum Text {
     Fixed(&'static str),
-    Formatted(crate::msg::Msg),
+    Formatted(Held),
+}
+
+/// A formatted message's bytes, on Rust's heap: UTF-8, as a
+/// [`Msg`](crate::msg::Msg)'s are, and exactly as many.
+struct Held(Vec<u8>);
+
+impl Held {
+    /// `msg`'s bytes, kept: `None` when there is no memory for them. The
+    /// one allocation an error makes, which the OOM sweep can fail
+    /// (`heap::copy_of`).
+    fn of(msg: &crate::msg::Msg) -> Option<Held> {
+        crate::heap::copy_of(msg.as_bytes()).map(Held)
+    }
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// The text.
+    #[inline]
+    fn as_str(&self) -> &str {
+        /* UTF-8 by construction, a `Msg`'s bytes; the fallback is
+         * unreachable. */
+        core::str::from_utf8(&self.0).unwrap_or("error")
+    }
+}
+
+/// `NoMemoryError`, with Ruby's own words for it, which are fixed and so
+/// allocate nothing: what a failed allocation of the layer's own answers -
+/// a copy of a String's bytes, and the message of a formatted error, in
+/// whose place this one is raised.
+#[cold]
+pub(crate) fn no_memory() -> Error {
+    Error(Kind::New(
+        ErrorClass::Builtin(Builtin::NoMemoryError),
+        Text::Fixed("failed to allocate memory"),
+    ))
+}
+
+/// The error `kind` makes of the formatted `msg`, its bytes held - or,
+/// with no memory for them, [`no_memory`]'s.
+#[inline]
+fn holding(msg: &crate::msg::Msg, kind: impl FnOnce(Held) -> Kind) -> Error {
+    match Held::of(msg) {
+        Some(held) => Error(kind(held)),
+        None => no_memory(),
+    }
+}
+
+/// An exception of `class` with the formatted `msg`.
+#[cold]
+fn formatted(class: ErrorClass, msg: &crate::msg::Msg) -> Error {
+    holding(msg, |held| Kind::New(class, Text::Formatted(held)))
 }
 
 impl Text {
@@ -188,7 +244,7 @@ impl Message for &'static str {
 impl Message for crate::msg::Msg {
     #[inline]
     fn into_error(self, class: ErrorClass) -> Error {
-        Error(Kind::New(class, Text::Formatted(self)))
+        formatted(class, &self)
     }
 }
 
@@ -196,10 +252,7 @@ impl Message for fmt::Arguments<'_> {
     fn into_error(self, class: ErrorClass) -> Error {
         match self.as_str() {
             Some(s) => Error(Kind::New(class, Text::Fixed(s))),
-            None => Error(Kind::New(
-                class,
-                Text::Formatted(crate::msg::Msg::format(self)),
-            )),
+            None => formatted(class, &crate::msg::Msg::format(self)),
         }
     }
 }
@@ -211,7 +264,7 @@ impl Error {
         msg.into_error(class.into())
     }
 
-    /// `FrozenError` for the frozen `receiver` (`raw::check_frozen`):
+    /// `FrozenError` for the frozen `receiver` ([`ReprValue::check_frozen`]):
     /// "can't modify frozen Class", and the value itself where
     /// [`crate::describe::Describe`] writes it without a call (a String, a
     /// Symbol, an immediate).
@@ -219,17 +272,34 @@ impl Error {
     pub(crate) fn frozen(receiver: Value) -> Error {
         use crate::describe::{ClassName, Describe};
         let v = receiver;
-        let msg =
-            if crate::rb::object::is_immediate(v) || crate::rb::RString::from_value(v).is_some() {
-                crate::msg::Msg::format(format_args!(
-                    "can't modify frozen {}: {}",
-                    ClassName(v),
-                    Describe(v)
-                ))
-            } else {
-                crate::msg::Msg::format(format_args!("can't modify frozen {}", ClassName(v)))
-            };
-        Error(Kind::Frozen(receiver, msg))
+        let msg = if v.is_immediate() || crate::rb::RString::from_value(v).is_some() {
+            crate::msg::Msg::format(format_args!(
+                "can't modify frozen {}: {}",
+                ClassName(v),
+                Describe(v)
+            ))
+        } else {
+            crate::msg::Msg::format(format_args!("can't modify frozen {}", ClassName(v)))
+        };
+        holding(&msg, |held| Kind::Frozen(receiver, held))
+    }
+
+    /// The class of the exception this will make, for one not made yet.
+    fn class_to_make(&self, ruby: &Ruby) -> Option<ExceptionClass> {
+        match &self.0 {
+            Kind::New(c, _) => Some(c.resolve(ruby)),
+            Kind::Frozen(..) => Some(ruby.exception_frozen_error()),
+            Kind::Exception(_) | Kind::Jump(_) => None,
+        }
+    }
+
+    /// The message of the exception this will make, for one not made yet.
+    fn message_to_make(&self) -> Option<&str> {
+        match &self.0 {
+            Kind::New(_, msg) => Some(msg.as_str()),
+            Kind::Frozen(_, msg) => Some(msg.as_str()),
+            Kind::Exception(_) | Kind::Jump(_) => None,
+        }
     }
 
     /// The exception a protected call caught (`raw::protect`).
@@ -240,7 +310,7 @@ impl Error {
 
     /// The non-local exit `state` stands for.
     #[inline]
-    pub(crate) fn jump(state: c_int) -> Error {
+    pub(crate) fn jump(state: nupur_sys::protect::PendingExit) -> Error {
         Error(Kind::Jump(state))
     }
 
@@ -257,15 +327,12 @@ impl Error {
             other => other.resolve(ruby),
         };
         match &self.0 {
-            Kind::New(c, _) => {
-                crate::rb::object::class_inherits(c.resolve(ruby).as_value(), class.as_value())
-            }
-            Kind::Frozen(..) => crate::rb::object::class_inherits(
-                ruby.exception_frozen_error().as_value(),
-                class.as_value(),
-            ),
             Kind::Exception(v) => v.is_kind_of(class),
-            Kind::Jump(_) => false,
+            Kind::New(..) | Kind::Frozen(..) | Kind::Jump(_) => {
+                self.class_to_make(ruby).is_some_and(|made| {
+                    crate::rb::value::class_inherits(made.as_value(), class.as_value())
+                })
+            }
         }
     }
 
@@ -342,7 +409,7 @@ pub(crate) enum Exit {
     /// Raise this exception (`rb_exc_raise`).
     Exception(Value),
     /// Resume this non-local exit (`rb_jump_tag`).
-    Jump(c_int),
+    Jump(nupur_sys::protect::PendingExit),
 }
 
 /// An exception [`Error::rescue`] handled: proof that what was dropped was
@@ -356,10 +423,10 @@ pub struct Wording<'a>(&'a Error, &'a Ruby);
 impl fmt::Display for Wording<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 .0 {
-            Kind::New(_, msg) => f.write_str(msg.as_str()),
-            Kind::Frozen(_, msg) => f.write_str(msg.as_str()),
             Kind::Exception(v) => crate::describe::ExceptionText(self.1, *v).fmt(f),
-            Kind::Jump(_) => f.write_str("error"),
+            Kind::New(..) | Kind::Frozen(..) | Kind::Jump(_) => {
+                f.write_str(self.0.message_to_make().unwrap_or("error"))
+            }
         }
     }
 }
@@ -367,10 +434,11 @@ impl fmt::Display for Wording<'_> {
 impl core::fmt::Debug for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match &self.0 {
-            Kind::New(_, msg) => write!(f, "Error({:?})", msg.as_str()),
-            Kind::Frozen(_, msg) => write!(f, "Error({:?})", msg.as_str()),
             Kind::Exception(_) => f.write_str("Error(<exception>)"),
-            Kind::Jump(state) => write!(f, "Error(<jump {state}>)"),
+            Kind::Jump(state) => write!(f, "Error(<jump {}>)", state.state()),
+            Kind::New(..) | Kind::Frozen(..) => {
+                write!(f, "Error({:?})", self.message_to_make().unwrap_or("error"))
+            }
         }
     }
 }

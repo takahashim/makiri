@@ -27,6 +27,9 @@ A plain call survives under
 known and a failure part-way could not be undone (a compaction sized to its
 total, a push back after a pop). Keep those few and say why.
 
+The list holds every entry of Nupur's (`vendor/nupur/clippy.toml`, by which
+clippy lints the copy), so whatever the layer refuses is refused here too.
+
 ### Sorting
 
 `clippy.toml` also bans std's STABLE sorts (`sort`, `sort_by`,
@@ -57,8 +60,8 @@ only adds to that pressure) gets its collection
 (`spec/gc_accounting_spec.rb`).
 
 `NodeSet`'s node array is a `falloc` `Vec`, reported to the GC the same way
-as it grows and given back by `nupur`'s free callback
-(`Payload::reported_external`), as a Document's arena report is. It reports
+as it grows and given back by `nupur`'s free callback, which reads what
+the object's `External` reported, as a Document's arena report is. It reports
 exactly the bytes held; `ruby_xrealloc2`, which it used to be, was counted
 ~20% over them. Their failure is `NoMemoryError`, Ruby's own, which
 `nupur::raw`'s protected calls hand back as `Err`.

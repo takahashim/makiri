@@ -163,7 +163,7 @@ impl Editing<'_> {
     /// it indexes, so nothing between `begin_edit` and here - a conversion's
     /// allocation included - can see the index gone before the tree changes.
     ///
-    /// It counts as a change to a child list ([`record_edit`]); an
+    /// It counts as a change to a child list ([`record_edit_in`]); an
     /// attribute edit takes [`Editing::with_attributes`] instead, and a
     /// character-data edit [`Editing::with_data`].
     pub fn with_arena<R>(self, f: impl FnOnce(&mut XmlDoc, NodeId) -> R) -> Result<R, Error> {
@@ -187,7 +187,7 @@ impl Editing<'_> {
 
     /// [`Editing::with_arena`] for an edit of ATTRIBUTES only - an element's,
     /// or an Attr node's value - which changes no child list: it counts
-    /// towards the attribute version ([`record_edit`]) instead of
+    /// towards the attribute version ([`record_edit_in`]) instead of
     /// the tree version.
     pub fn with_attributes<R>(self, f: impl FnOnce(&mut XmlDoc, NodeId) -> R) -> Result<R, Error> {
         self.lend(EditKind::Attributes, f)
@@ -216,7 +216,7 @@ impl Editing<'_> {
         self.receiver.check_frozen()?;
         check_attr_owner_frozen(self.document, id)?;
         /* Recorded once both refusals are past and BEFORE the change, with no
-         * Ruby run in between (`record_edit`): an edit that then fails, or a
+         * Ruby run in between (`record_edit_in`): an edit that then fails, or a
          * panic in it, still invalidates what it may have changed. */
         record_edit_in(self.document, kind);
         if let Some(also) = also {

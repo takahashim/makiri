@@ -18,10 +18,10 @@ use super::value::{ExceptionClass, RClass, RModule, Value};
 ///
 /// `nupur_sys`'s token underneath, which its calls that take no value take.
 ///
-/// The field is `rb`'s, and it is built only from an owned `nupur_sys`
-/// token, which `Ruby::assume_gvl` alone makes. That `rb::method`'s private
-/// `entry_token` is the one caller of `assume_gvl`, and so the one maker of
-/// this token, is `gvl_token_outside_entry`'s to hold.
+/// `repr(transparent)`: one is only ever `nupur_sys`'s token, lent by
+/// `nupur_sys::entry` where Ruby calls in, borrowed as this type
+/// (`Ruby::lent`). No owned one is made.
+#[repr(transparent)]
 pub struct Ruby(pub(super) nupur_sys::value::Ruby);
 
 macro_rules! globals {
@@ -30,14 +30,20 @@ macro_rules! globals {
             #[doc = concat!("`", stringify!($global), "`.")]
             #[inline]
             pub fn $method(&self) -> $kind {
-                let v = Value::from_sys(nupur_sys::non_raising::$global(self.sys()));
-                $kind::from_known(v)
+                $kind::from_proof(nupur_sys::non_raising::$global(self.sys()))
             }
         )*
     };
 }
 
 impl Ruby {
+    /// The token `nupur_sys` lends an entry Ruby called (`nupur_sys::entry`),
+    /// as this crate's: the same zero-sized proof, by `repr(transparent)`.
+    #[inline(always)]
+    pub(crate) fn lent(gvl: &nupur_sys::value::Ruby) -> &Ruby {
+        crate::raw::ruby_of_sys(gvl)
+    }
+
     /// `nupur_sys`'s token, for its calls.
     #[inline(always)]
     pub(crate) fn sys(&self) -> &nupur_sys::value::Ruby {
@@ -74,9 +80,16 @@ impl Ruby {
 
     /* The classes an `Error` can name are `error`'s (`builtins!`), which
      * makes their accessors; these two are ancestors no error is made of. */
-    globals! { ExceptionClass:
-        exception_exception => rb_eException,
-        exception_standard_error => rb_eStandardError,
+    /// `rb_eException`.
+    #[inline]
+    pub fn exception_exception(&self) -> ExceptionClass {
+        ExceptionClass::from_proof(nupur_sys::non_raising::rb_eException(self.sys()))
+    }
+
+    /// `rb_eStandardError`.
+    #[inline]
+    pub fn exception_standard_error(&self) -> ExceptionClass {
+        ExceptionClass::from_proof(nupur_sys::non_raising::rb_eStandardError(self.sys()))
     }
 
     globals! { RClass:
@@ -95,9 +108,17 @@ impl Ruby {
 /* What a token defines: modules, at `Init_` (the classes and methods under
  * them are `class`'s, on the module). */
 impl Ruby {
-    /// A top-level module.
+    /// A top-level module. A definition runs the hooks already defined
+    /// (`const_added`): the caller's Ruby, allowed in `Init_`.
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        expect(
+            runs_callers_ruby,
+            reason = "a definition runs the hooks already defined (const_added): the caller's Ruby, allowed in Init_; each caller says so"
+        )
+    )]
     pub fn define_module(&self, name: &str) -> Result<RModule, Error> {
-        crate::raw::define_module(self, &super::class::c_name(name)?)
+        crate::raw::define_module(self, &crate::cname::CName::of(name)?)
     }
 
     /// An anonymous module.

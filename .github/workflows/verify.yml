@@ -11,10 +11,10 @@ on:
       # stays in, since the proofs reach its shared modules (limits, text,
       # ...), and so does falloc, which it allocates through. One file of the
       # copy of nupur is checked here as well: `rake verus:sync` holds
-      # `copy_small` in `string/make.rs` to the Verus proofs.
+      # `copy_small` in `sys/src/unfilled.rs` to the Verus proofs.
       - "ext/makiri/rust/engine/**"
       - "ext/makiri/rust/falloc/**"
-      - "ext/makiri/rust/vendor/nupur/src/string/make.rs"
+      - "ext/makiri/rust/vendor/nupur/sys/src/unfilled.rs"
       - "ext/makiri/rust/verus/**"
       - "ext/makiri/rust/Cargo.toml"
       - "ext/makiri/rust/Cargo.lock"

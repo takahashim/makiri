@@ -110,6 +110,14 @@ fn register_variable(
 }
 
 /// From `Init_makiri`, after the classes exist.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 pub fn init_xpath_context(ruby: &Ruby) -> Result<(), Error> {
     let klass = CLASS_XPATH_CONTEXT.defined(ruby)?;
     klass.define_singleton_method("new", function!(s_new, -1))?;

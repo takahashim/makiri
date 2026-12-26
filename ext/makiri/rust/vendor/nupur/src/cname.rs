@@ -1,6 +1,7 @@
-//! [`CName`]: a short name - a class or method to define, an encoding to
-//! look up - as the NUL-terminated C string Ruby's C API takes, held on the
-//! stack. Ruby-free.
+//! [`CName`]: a short name - a class or method to define, a constant or an
+//! encoding to look up, a method to call - as the NUL-terminated C string
+//! Ruby's C API takes, held on the stack. Ruby-free but for the
+//! `ArgumentError` [`CName::of`] answers for a name it refuses.
 
 #![forbid(unsafe_code)]
 
@@ -22,6 +23,14 @@ impl core::ops::Deref for CName {
 }
 
 impl CName {
+    /// `name` as a C string, or the `ArgumentError` for one [`new`](Self::new)
+    /// refuses: whatever the name is for, a definition, a lookup or a call.
+    pub(crate) fn of(name: &str) -> Result<CName, crate::rb::Error> {
+        CName::new(name.as_bytes()).ok_or_else(|| {
+            crate::rb::error::arg_error("a name that is too long or holds a NUL byte")
+        })
+    }
+
     /// `name` NUL-terminated on the stack, or `None` for one with a NUL of
     /// its own or too long to leave room for the terminator.
     pub(crate) fn new(name: &[u8]) -> Option<CName> {

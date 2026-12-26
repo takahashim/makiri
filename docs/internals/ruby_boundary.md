@@ -133,11 +133,12 @@ referenced; it is proven unwind-free as it is.
 
 **A VALUE a wrapped object keeps alive is one of its slots, which `nupur`
 owns** (`bridge::typed`, i.e. `nupur::typed`). An object's data is an
-envelope: the payload `T` (a `Payload`, which holds no Ruby value at all)
-and `N` slots (`TypedType<T, N>`, `EmbeddedType<T, N>`).
-`wrap(ruby, Birth { klass, data, roots })` writes both in the same step,
-right after the object's allocation with nothing run between, and the slots
-are never written again. Through that step the roots were on the caller's
+envelope: the payload `T` (a `Payload`, which holds no Ruby value at all),
+`N` slots and `M` hidden tables (`TypedType<T, N, M>`, `EmbeddedType<T, N>`).
+`wrap(ruby, Birth::new(klass, data, roots))`, with `.with_tables(..)` for
+the tables, writes them in the same step, right after the object's
+allocation with nothing run between, and the slots are never written
+again. Through that step the roots were on the caller's
 stack, where the stack scan pins them.
 
 The mark callback marks every slot pinned in a fixed loop, so there is no
@@ -148,15 +149,16 @@ step left to happen in.
 A slot is read back through the object's handle, `Typed::root::<I>()`, or
 with an embedded payload by `read`. `root` checks `I < N` when it compiles
 and makes no type check of its own: the type was established when the
-handle was made, by `check` (a `TypeError`) or `known` (one
-`rb_typeddata_is_kind_of`, asserted; a mismatch is a panic). Nothing
+handle was made, by `check` (a `TypeError` otherwise). Nothing
 re-points a slot and none is movable, so there is no compaction callback.
 
-**Three objects have a slot, one each**, for the reads too hot for an ivar:
+**Two objects have a slot, one each**, for the reads too hot for an ivar:
 
 - a node wrapper: its Document (`NodeWrapperType`);
-- a Document: its node table (`DocType`);
 - a NodeSet: its Document (`NodeSetType`).
+
+A Document keeps its node table in its one table slot (`DocType`, which is
+`TypedType<DocData, 0, 1>`).
 
 ### Hidden ivars
 
@@ -187,11 +189,19 @@ method read a wrapper's data through `&T`: no `&mut` of it is made at all.
 ### Memory reported to the GC
 
 **Memory reported to the GC** (an arena, a NodeSet's heap, an XPathContext's
-AST cache) is reported through a `typed::External` the payload keeps. That
-is the only way a report is made, and each report gives the GC the change
-since the last one. `nupur`'s free callback gives the memory back: it reads
-`Payload::reported_external` (the `External`'s `reported()`) before the
+AST cache) is reported through the object's `typed::External`, which
+`nupur` keeps beside the payload and lends through `Typed::external()` (and
+to `wrap_hidden`'s `fill`). That is the only way a report is made, and each
+report gives the GC the change since the last one. `nupur`'s free callback
+gives the memory back: it reads what the `External` reported before the
 drop, so no `Drop` of Makiri's calls Ruby.
+
+An object's size, as `ObjectSpace.memsize_of` answers it, is its payload's
+own `memsize` plus what it reported. A Document's `memsize` therefore counts
+only its own struct and child-list memo, and the content's share of the size
+falls only when the Document reports again. An edit that drops the
+document-order index reports at once (`account_dropped_order`), so the index
+is given back with the edit rather than at the document's next growth.
 
 ### Objects completed after they are made
 
@@ -202,25 +212,23 @@ An object whose data is not complete when it is made is made by
 1. writes the object's hidden ivars while it still has its class (generic
    ivar storage may read it);
 2. hides it from `ObjectSpace`;
-3. runs the caller's `fill` over its data;
+3. runs the caller's `fill` over its data and its `External`;
 4. only then shows it and returns it.
 
 A hidden object has no class, and Ruby code given one would crash on it, so
 none is handed out before step 4. A Document's node table is a
-`table::IntTable`, made hidden and never shown: its slot is read with
-`Typed::table`, and `Typed::root` refuses it, so no Ruby code is handed the
-classless Hash. There is no bare `hide` / `reveal`.
+`table::IntTable`, made hidden and never shown: its table slot is read with
+`Typed::table`, which is not one of the slots `Typed::root` reads, so no
+Ruby code is handed the classless Hash. There is no bare `hide` / `reveal`.
 
 ### Handles
 
 **A payload is borrowed through a `typed::Typed` handle, which holds its
 object.** These make one:
 
-- `TypedType::check`, for a value Ruby gave;
-- `known`, for one whose type is established (asserted; a mismatch is a
-  panic);
+- `TypedType::check`, for a value Ruby gave or a slot's value;
 - `wrap`, which returns one for an object just made;
-- `wrap_hidden`, which lends one's data to its `fill`.
+- `wrap_hidden`, which lends one's data and `External` to its `fill`.
 
 The handle is the only way to a payload: there is no `&Value -> &T`
 (`get` / `get_known` are gone). A type check that borrows nothing is
@@ -229,7 +237,7 @@ The handle is the only way to a payload: there is no `&Value -> &T`
 The handle holds the object because a `&T` keeps its object alive to the
 type checker only: a non-embedded payload is its own malloc'd block, which
 the stack scan does not take for the object. So the handle holds the value
-in an `rb::kept::Kept`, whose `Drop`, after the last borrow, hands it to
+in `nupur_sys`'s `Obj`, whose `Drop`, after the last borrow, hands it to
 `nupur_sys::value::keep_alive`. That is an empty `asm!` with the value as
 an input operand, or, on the targets without a stable `asm!`, a
 `read_volatile` of it, a weaker contract and unchecked there. The premises
@@ -237,8 +245,8 @@ that make either enough are stated there. `black_box` (the old `gc_guard`) is be
 used.
 
 The Document's guards take a handle too. `html_read` / `xml_read` and the
-writes borrow a `DocHandle`: `doc_known(v)` for a node's slot or a receiver,
-`check` for a value to be checked, or what `new_html_document` /
+writes borrow a `DocHandle`: `doc_known(v)` (a `check`, its `Err` passed
+on with `?`) for a node's slot or a receiver, or what `new_html_document` /
 `new_xml_document` return. `HtmlSelf` / `XmlSelf` own their Document's
 handle, so a receiver view borrows it from the receiver.
 
@@ -246,8 +254,9 @@ handle, so a receiver view borrows it from the receiver.
 
 The other half of the slot rule is that no Ruby value is kept where the
 GC's stack scan cannot see it: a `Vec`, a `Box`, a static or
-`thread_local!`, or a `Payload` type's own field. `rake dylint`'s
-`ruby_value_on_heap` checks this by reading the types. A lint sees a `VALUE`
+`thread_local!`, or a `Payload` type's own field. The last is a type error:
+`Payload` requires `Send`, and no Ruby value is. `rake dylint`'s
+`ruby_value_on_heap` checks the rest by reading the types. A lint sees a `VALUE`
 only as an integer, which is why Nupur holds none: a value is a
 `nupur_sys::value::Value`, and the one form a value takes off the stack, a
 TypedData object's slot, is a `nupur_sys::value::Root`, which the object's
@@ -465,9 +474,9 @@ counts `nupur_sys`'s `Value` and `Root` as Ruby values, as it does Nupur's.
 
 Everything else therefore holds typed values, and `TypedType::wrap` is safe
 for that reason: it takes `&Ruby`, and a payload keeps no Ruby value, since
-its roots are slots. `bridge/` itself is `#![forbid(unsafe_code)]` from its
-root down: every `unsafe` that reads Ruby's memory or calls its C is
-`nupur`'s.
+its roots are slots. The extension itself is `#![forbid(unsafe_code)]` from
+its `lib.rs` down: every `unsafe` that reads Ruby's memory or calls its C is
+`nupur`'s, `Init_makiri`'s included (`nupur::init!` writes it).
 
 ## Document guards
 

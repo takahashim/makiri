@@ -518,7 +518,7 @@ pub fn value(ruby: &Ruby, this: super::HtmlSelf) -> Result<Value, Error> {
 /// resolved against the document's line table. nil for a node the tracker could
 /// not place - a parser-inserted implicit `<html>`/`<head>`/`<body>`, a text or
 /// comment node - never a wrong line.
-pub fn line(this: super::HtmlSelf) -> Result<Option<usize>, Error> {
+pub fn line(_: &Ruby, this: super::HtmlSelf) -> Result<Option<usize>, Error> {
     crate::bridge::html::node_line(this.document(), this.raw())
 }
 

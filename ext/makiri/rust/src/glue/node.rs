@@ -61,12 +61,18 @@ fn child_index_arg(i: Value) -> Result<Option<usize>, crate::bridge::rb::Error> 
 
 /// `#child_count` (DOM `childNodes.length`): every child node, counted
 /// without building `#children`.
-pub fn child_count<S: ChildListHost>(this: S) -> Result<usize, crate::bridge::rb::Error> {
+pub fn child_count<S: ChildListHost>(
+    _: &crate::bridge::rb::Ruby,
+    this: S,
+) -> Result<usize, crate::bridge::rb::Error> {
     this.child_count(ChildList::Nodes)
 }
 
 /// `#element_child_count` (DOM `childElementCount`).
-pub fn element_child_count<S: ChildListHost>(this: S) -> Result<usize, crate::bridge::rb::Error> {
+pub fn element_child_count<S: ChildListHost>(
+    _: &crate::bridge::rb::Ruby,
+    this: S,
+) -> Result<usize, crate::bridge::rb::Error> {
     this.child_count(ChildList::Elements)
 }
 
@@ -102,7 +108,10 @@ pub fn element_child_at<S: ChildListHost>(
 /// `content=` and the like, and both documents of a move between them.
 /// Attribute edits (`attribute_version`'s) and character-data edits (a Text,
 /// Comment, CDATA or PI node's `content=`) leave it alone. A reader caching a child list keys it by this.
-pub fn document_tree_version(rb_self: Value) -> Result<u64, crate::bridge::rb::Error> {
+pub fn document_tree_version(
+    _: &crate::bridge::rb::Ruby,
+    rb_self: Value,
+) -> Result<u64, crate::bridge::rb::Error> {
     crate::bridge::wrapper::tree_version(rb_self)
 }
 
@@ -111,6 +120,9 @@ pub fn document_tree_version(rb_self: Value) -> Result<u64, crate::bridge::rb::E
 /// (to the same value too), an Attr's `content=` included. Child-list edits
 /// (`tree_version`'s) and character-data edits leave it alone. A reader
 /// caching what depends on attributes keys it by this.
-pub fn document_attribute_version(rb_self: Value) -> Result<u64, crate::bridge::rb::Error> {
+pub fn document_attribute_version(
+    _: &crate::bridge::rb::Ruby,
+    rb_self: Value,
+) -> Result<u64, crate::bridge::rb::Error> {
     crate::bridge::wrapper::attribute_version(rb_self)
 }

@@ -96,8 +96,9 @@ checks the crates it depends on without the lints, and cargo would count that
 as fresh, so the later run would lint nothing. A sanctioned site is an allow
 with its reason. The lints:
 
-- `ruby_value_on_heap`: a Ruby value in a heap container, a static or a
-  wrapped object's data.
+- `ruby_value_on_heap`: a Ruby value in a heap container or a static. A
+  wrapped object's data cannot hold one at all: `Payload` requires `Send`,
+  and no Ruby value is.
 - `ruby_in_ruby_free_module` (the layer's `utf8_copy` names no Ruby),
   `unguarded_no_unwind_site`, `ruby_in_gvl_released_body`; and Makiri's
   `infallible_allocation`.
@@ -126,8 +127,17 @@ with its reason. The lints:
   `rb::method::entry_token` alone. That the token is made by `entry_token`
   and nowhere else in Nupur is the compiler's (it is private to
   `rb::method`); the lint holds what no type can - that Ruby called in.
-- `forgotten_handle`: a `Typed` / `Kept` given to `mem::forget` or
+- `forgotten_handle`: a `Typed` / `Obj` given to `mem::forget` or
   `ManuallyDrop`. A handle is the only way to a payload.
+- `guard_across_ruby`: a guard live across a call that runs the caller's
+  Ruby or releases the GVL (`gvl::without_gvl`, `without_gvl_cancellable`),
+  where another call into the same object would take it again. Makiri's own
+  guards (`bridge::dom`'s reads and writes, `doc_cell`'s) are named in
+  `dylint.toml`'s `guard_types`.
+- `drop_in_protected_call`: a value with a destructor made inside a
+  protected call's closure, which a raise would `longjmp` past.
+- `stale_lint_name`: a name in the lints' tables, or in `dylint.toml`, that
+  its crate defines nothing at.
 
 The task then runs the self-test of the extension's probe
 (`src/lint_probe.rs`): each `//~` line must be reported by exactly the lints

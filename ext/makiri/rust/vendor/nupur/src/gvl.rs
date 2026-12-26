@@ -1,16 +1,13 @@
 //! Releasing the GVL around Ruby-free work.
 //!
-//! `rb_thread_call_without_gvl` is a raw Ruby C call, and the body it runs is
-//! forbidden from touching Ruby state - not a `Value`, not a `Ruby` handle, not
-//! anything Ruby owns. There is no way to check that, so it is the caller's
-//! contract, stated on [`without_gvl`].
-//!
-//! `without_gvl` requires a `Send` body, which keeps a `Ruby` handle - and
-//! anything else bound to the thread holding the GVL - out of it.
+//! The body runs without the GVL, so it must touch no Ruby state - not a
+//! `Value`, not a `Ruby` handle, not anything Ruby owns. It is `Send`, which
+//! keeps all of those out of it: they are not. `nupur_sys` makes the call,
+//! with its own function and unblock function around the body.
 
-#![allow(unsafe_code)]
+#![forbid(unsafe_code)]
 
-use core::ffi::c_void;
+use nupur_sys::non_raising::Released;
 
 /// Run `f` with the GVL released, and return its result - or the exception a
 /// pending interrupt raised instead.
@@ -52,8 +49,7 @@ pub fn without_gvl<F: FnOnce() -> R + Send, R>(
     ruby: &crate::rb::Ruby,
     f: F,
 ) -> Result<R, crate::rb::Error> {
-    // SAFETY: no unblock function: Ruby's default.
-    unsafe { release(ruby, f, None, core::ptr::null_mut()) }
+    release(ruby, f, None)
 }
 
 /// What a body run by [`without_gvl_cancellable`] asks to learn whether
@@ -90,102 +86,57 @@ pub fn without_gvl_cancellable<F: FnMut(&Cancel) -> R + Send, R>(
     ruby: &crate::rb::Ruby,
     mut f: F,
 ) -> Result<R, crate::rb::Error> {
-    unsafe extern "C" fn unblock(p: *mut c_void) {
-        crate::no_unwind::must_not_unwind::<crate::no_unwind::GvlUnblock, _>(|| {
-            // SAFETY: `p` is the `Cancel` on `without_gvl_cancellable`'s frame,
-            // which outlives the blocking region Ruby calls this inside.
-            let cancel = unsafe { &*(p as *const Cancel) };
-            cancel.0.store(true, core::sync::atomic::Ordering::Relaxed);
-        });
-    }
     loop {
         let cancel = Cancel(core::sync::atomic::AtomicBool::new(false));
-        let data = &cancel as *const Cancel as *mut c_void;
-        // SAFETY: `unblock` only stores to the atomic behind `data`, the
-        // `Cancel` on this frame, which lives past the call; it runs nothing
-        // else.
-        let out = unsafe { release(ruby, || f(&cancel), Some(unblock), data) }?;
+        let out = release(ruby, || f(&cancel), Some(&cancel.0))?;
         if !cancel.requested() {
             return Ok(out);
         }
+        #[cfg_attr(
+            dylint_lib = "nupur_lints",
+            allow(
+                runs_callers_ruby,
+                reason = "the interrupt a cancelled body waits to deliver: a trap handler, a Timeout, Thread#raise - Ruby's own, run on this thread as it would be at any blocking call"
+            )
+        )]
         crate::raw::thread_check_ints(ruby)?;
         /* Asked to stop, and nothing to deliver: the answer may be the
          * body's "stopped", so it is dropped and the body run again. */
     }
 }
 
-/// [`without_gvl`] with `ubf` as the unblock function, given `ubf_data`.
-///
-/// # Safety
-///
-/// `ubf` (when given) is safe to call from another thread, with `ubf_data`,
-/// at any time while the body runs, and unwinds into no C frame.
-unsafe fn release<F: FnOnce() -> R + Send, R>(
+/// [`without_gvl`], with `cancel` set when Ruby asks for the thread back.
+fn release<F: FnOnce() -> R + Send, R>(
     ruby: &crate::rb::Ruby,
     f: F,
-    ubf: Option<unsafe extern "C" fn(*mut c_void)>,
-    ubf_data: *mut c_void,
+    cancel: Option<&core::sync::atomic::AtomicBool>,
 ) -> Result<R, crate::rb::Error> {
     if let Some(exit) = crate::raw::pending_exit() {
         return Err(exit);
     }
-    struct Slot<F, R> {
-        f: Option<F>,
-        out: Option<R>,
-        panic: crate::caught::PanicLatch,
-    }
-
-    unsafe extern "C" fn run<F: FnOnce() -> R, R>(p: *mut c_void) -> *mut c_void {
-        crate::no_unwind::must_not_unwind::<crate::no_unwind::GvlBody, _>(|| {
-            // SAFETY: `p` is the `&mut Slot` passed below, live for this call.
-            let slot = unsafe { &mut *(p as *mut Slot<F, R>) };
-            /* Never a panic here: this frame is Ruby's C, outside the guard
-             * below, so one would abort the process. The body is present on
-             * the first run; if it somehow were not, `out` stays None and the
-             * caller reports that under the GVL. */
-            let Some(f) = slot.f.take() else {
-                return core::ptr::null_mut();
-            };
-            /* Catch here rather than let the panic reach Ruby's C frame: `out`
-             * simply stays None, and the caller re-raises once the GVL is
-             * back. */
-            let out = &mut slot.out;
-            slot.panic.guard((), || *out = Some(f()));
-            core::ptr::null_mut()
-        })
-    }
-
-    let mut slot = Slot {
-        f: Some(f),
-        out: None,
-        panic: crate::caught::PanicLatch::new(),
-    };
+    let mut f = f;
     loop {
-        // SAFETY: the trampoline runs `f` at most once and returns; the unblock
-        // function is the caller's, by this function's contract, or Ruby's
-        // default (`None`). This variant raises nothing (see above), so no
-        // Rust frame is jumped.
-        unsafe {
-            nupur_sys::non_raising::rb_thread_call_without_gvl2(
-                ruby.sys(),
-                Some(run::<F, R>),
-                &mut slot as *mut Slot<F, R> as *mut c_void,
-                ubf,
-                ubf_data,
-            );
-        }
-        /* Back under the GVL and out of the C frame: safe to unwind from here. */
-        slot.panic.resume();
-        if let Some(out) = slot.out.take() {
-            return Ok(out);
-        }
-        if slot.f.is_none() {
-            /* It ran and neither answered nor panicked - which `run` cannot do. */
-            return Err(crate::rb::error::internal_error(
-                "the GVL-released body ran without a result",
-            ));
+        match nupur_sys::non_raising::rb_thread_call_without_gvl2(ruby.sys(), f, cancel) {
+            Released::Ran(out) => return Ok(out),
+            /* Back under the GVL and out of the C frame: safe to unwind from
+             * here. */
+            Released::Panicked(payload) => std::panic::resume_unwind(payload),
+            Released::NotRun(body) => f = body,
+            /* A broken invariant of the layer's, not the body's panic. */
+            Released::Lost => {
+                return Err(crate::rb::error::internal_error(
+                    "the GVL-released body left no outcome",
+                ))
+            }
         }
         /* An interrupt was pending, so the body never started: deliver it. */
+        #[cfg_attr(
+            dylint_lib = "nupur_lints",
+            allow(
+                runs_callers_ruby,
+                reason = "the pending interrupt: a trap handler, a Timeout, Thread#raise - Ruby's own, run on this thread as at any blocking call"
+            )
+        )]
         crate::raw::thread_check_ints(ruby)?;
     }
 }

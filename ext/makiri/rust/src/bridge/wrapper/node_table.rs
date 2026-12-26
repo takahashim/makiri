@@ -71,13 +71,13 @@ fn wrap_dom_node_typed<N: NodeHandleSource>(
     let klass = N::classes().class_for(ruby, node_type)?;
     let fresh = N::wrapper_type().wrap(
         ruby,
-        Birth {
+        Birth::new(
             klass,
-            data: NodeData {
+            NodeData {
                 node: node.into_handle(document),
             },
-            roots: [document],
-        },
+            [document],
+        ),
     )?;
     /* The table entry: a Ruby reference, which the GC marks and moves
      * itself. A failure leaves `fresh` unseen and unreferenced. */
@@ -98,10 +98,7 @@ fn table_and_key(
     if doc.data().stamp() != stamp {
         return Ok(None);
     }
-    let table = doc
-        .table::<0>()
-        .ok_or_else(|| internal_error("a Document without its node table"))?;
-    Ok(Some((table, index)))
+    Ok(Some((doc.table::<0>(), index)))
 }
 
 /// The one wrapper for `source` under `rb_doc`, or None the first time -

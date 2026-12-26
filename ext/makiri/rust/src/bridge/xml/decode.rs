@@ -54,6 +54,14 @@ fn byte_order_of(unmarked: Encoding, marked: Encoding) -> bool {
 /// self-consistent answer. With it, whether the declaration names US-ASCII,
 /// which every other encoding is taken to agree with ([`compatible`]) but
 /// which holds the document to ASCII whatever it is decoded by.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "looking an encoding up by name may load it (a require); no guard and no borrowed \
+                  String bytes are held across the lookup"
+    )
+)]
 fn effective_encoding(ruby: &Ruby, str: RString) -> Result<(Encoding, bool), Error> {
     let tag = Encoding::of(str);
     /* The sniff reads a copy of the first bytes; the name lookups - which can
@@ -116,6 +124,14 @@ fn effective_encoding(ruby: &Ruby, str: RString) -> Result<(Encoding, bool), Err
 /// names for the process's encodings (`locale`, `external`, ...) name no
 /// charset, so a document cannot reach them. An `Err` is
 /// [`Encoding::find`]'s, passed on.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "looking an encoding up by name may load it (a require); no guard and no borrowed \
+                  String bytes are held across the lookup"
+    )
+)]
 fn declared_encoding(ruby: &Ruby, name: &[u8]) -> Result<Option<Encoding>, Error> {
     if crate::xml::encoding_names::is_ruby_special(name) {
         return Ok(None);

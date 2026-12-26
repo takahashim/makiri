@@ -79,7 +79,7 @@ pub fn check_undefined(ruby: &crate::rb::Ruby, path: &[&str]) -> Result<(), crat
     };
     let mut at = Namespace::Class(ruby.class_object());
     for (i, name) in outer.iter().enumerate() {
-        let id = crate::rb::Id::intern(ruby, &crate::rb::class::c_name(name)?)?;
+        let id = crate::rb::Id::intern(ruby, &crate::cname::CName::of(name)?)?;
         /* Not there, or an autoload not yet loaded: nothing under it is
          * defined either. Asked without loading, which would run Ruby. */
         if !crate::raw::const_defined_at(at, id)? || crate::raw::autoload_pending(at, id)? {
@@ -94,7 +94,7 @@ pub fn check_undefined(ruby: &crate::rb::Ruby, path: &[&str]) -> Result<(), crat
                 reason = "a constant checked defined and loaded: no autoload, no const_missing"
             )
         )]
-        let v = crate::raw::const_get(ruby, at, &crate::rb::class::c_name(name)?)?;
+        let v = crate::raw::const_get(ruby, at, &crate::cname::CName::of(name)?)?;
         let Some(next) = Namespace::from_value(v) else {
             /* `init` would define under it and stop there, half-way. */
             return Err(crate::rb::Error::new(
@@ -107,7 +107,7 @@ pub fn check_undefined(ruby: &crate::rb::Ruby, path: &[&str]) -> Result<(), crat
         };
         at = next;
     }
-    let id = crate::rb::Id::intern(ruby, &crate::rb::class::c_name(last)?)?;
+    let id = crate::rb::Id::intern(ruby, &crate::cname::CName::of(last)?)?;
     if !crate::raw::const_defined_at(at, id)? {
         return Ok(());
     }

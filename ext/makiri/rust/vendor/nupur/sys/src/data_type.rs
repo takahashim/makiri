@@ -5,6 +5,12 @@
 
 #![allow(unsafe_code)]
 
+use core::ffi::c_void;
+use core::marker::PhantomData;
+use core::ptr::NonNull;
+
+use crate::value::Root;
+
 use rb_sys::{rb_data_type_t, VALUE};
 
 /// A `rb_data_type_t` that can live in a `static`.
@@ -46,7 +52,7 @@ const _: () = assert!(
 /// Nupur's `TypedType::shareable` holds by its bound; without the flag Ruby
 /// refuses to make an object shareable.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct DataFlags {
+pub(crate) struct DataFlags {
     embeddable: bool,
     shareable: bool,
 }
@@ -72,6 +78,11 @@ impl DataFlags {
         }
     }
 
+    /// Whether a frozen object of the type is shareable between Ractors.
+    pub const fn is_frozen_shareable(self) -> bool {
+        self.shareable
+    }
+
     /// The `flags` word, as `rb_data_type_t` holds it.
     const fn bits(self) -> VALUE {
         const FREE_IMMEDIATELY: VALUE =
@@ -90,16 +101,172 @@ impl DataFlags {
     }
 }
 
+/// What a type's GC callbacks do with its objects' data: the callbacks
+/// themselves - the `extern "C"` functions Ruby calls - are this module's
+/// ([`Callbacks::of`]), and hand each hook the data pointer (never null:
+/// they skip an object with none) and the proof of where it runs.
+///
+/// # Safety
+///
+/// Implemented for the data every object of a type made with these hooks
+/// holds, made by `rb_data_typed_object_zalloc` (so a non-embeddable type's
+/// is `xcalloc`'s, which the free callback gives back to `ruby_xfree`
+/// after [`free`](Self::free)): each hook may read `data` as that, and
+/// [`mark`](Self::mark) marks only that object's own slots - live values,
+/// which the mark keeps so.
+pub(crate) unsafe trait GcHooks {
+    /// Mark the object's slots, each through `marking`.
+    fn mark(data: NonNull<c_void>, marking: &Marking);
+    /// Drop what the data holds, in place, giving back what it reported
+    /// through `freeing`; its memory is not this hook's to free.
+    fn free(data: NonNull<c_void>, freeing: &Freeing);
+    /// The bytes the object owns beyond what Ruby counts itself
+    /// (`ObjectSpace.memsize_of`); `embeddable` is the type's flag.
+    fn memsize(data: NonNull<c_void>, embeddable: bool) -> usize;
+}
+
+/// The proof that code runs in a type's mark callback, in Ruby's mark
+/// phase, with the GVL: made only by the callback, and lent to
+/// [`GcHooks::mark`].
+pub(crate) struct Marking {
+    _not_send: PhantomData<*mut ()>,
+}
+
+impl Marking {
+    /// `rb_gc_mark` of `root`, one of the object's slots (`GcHooks`'
+    /// contract): marked, and pinned.
+    #[inline(always)]
+    #[cfg_attr(
+        dylint_lib = "nupur_lints",
+        allow(
+            raising_call_outside_protect,
+            reason = "rb_gc_mark raises NoMemoryError only when the mark stack cannot grow, a longjmp the callback's frames lose nothing to and every C extension's dmark is exposed to alike"
+        )
+    )]
+    pub(crate) fn mark(&self, root: Root) {
+        // SAFETY: in a mark callback (the token), on a slot of the object
+        // (`GcHooks`' contract), which holds a live value or `Qfalse`.
+        unsafe { rb_sys::rb_gc_mark(root.as_raw()) }
+    }
+}
+
+/// The proof that code runs in a type's free callback, on a Ruby thread
+/// with the GVL: made only by the callback, and lent to [`GcHooks::free`].
+pub(crate) struct Freeing {
+    _not_send: PhantomData<*mut ()>,
+}
+
+impl Freeing {
+    /// `rb_gc_adjust_memory_usage(-n)`: give back the `n` bytes the object
+    /// had reported, as Ruby's own `xfree` does from there. Only ever a
+    /// subtraction: a report from here could start a GC.
+    #[inline(always)]
+    pub(crate) fn give_back(&self, n: usize) {
+        if n == 0 {
+            return;
+        }
+        let n = rb_sys::ssize_t::try_from(n).unwrap_or(rb_sys::ssize_t::MAX);
+        // SAFETY: in a free callback (the token), with the GVL; a counter
+        // adjustment that only subtracts.
+        unsafe { rb_sys::rb_gc_adjust_memory_usage(-n) }
+    }
+}
+
+/// The callbacks the GC calls on a type's objects: this module's own, over
+/// a type's [`GcHooks`].
+#[derive(Clone, Copy)]
+pub(crate) struct Callbacks {
+    mark: unsafe extern "C" fn(*mut c_void),
+    free: unsafe extern "C" fn(*mut c_void),
+    size: unsafe extern "C" fn(*const c_void) -> rb_sys::size_t,
+}
+
+impl Callbacks {
+    /// The callbacks of `H`, for a type whose data is `embeddable` or not:
+    /// the free callback of a non-embeddable one frees the data, after
+    /// `H::free`.
+    pub(crate) const fn of<H: GcHooks>(embeddable: bool) -> Callbacks {
+        Callbacks {
+            mark: mark_cb::<H>,
+            free: if embeddable {
+                free_cb::<H, true>
+            } else {
+                free_cb::<H, false>
+            },
+            size: if embeddable {
+                size_cb::<H, true>
+            } else {
+                size_cb::<H, false>
+            },
+        }
+    }
+}
+
+/* The callbacks Ruby's collector calls. A panic in one has no frame to
+ * raise into, so each runs as a site that must not unwind
+ * (`crate::no_unwind`): the hooks keep their bodies trivial, or catch what
+ * may panic. Each passes over a null data pointer: `rb_data_typed_object_zalloc`
+ * makes the object before a non-embedded type's data, so a failed
+ * allocation leaves an object with none. */
+
+unsafe extern "C" fn mark_cb<H: GcHooks>(ptr: *mut c_void) {
+    crate::no_unwind::must_not_unwind::<crate::no_unwind::GcMark, _>(|| {
+        if let Some(data) = NonNull::new(ptr) {
+            H::mark(
+                data,
+                &Marking {
+                    _not_send: PhantomData,
+                },
+            );
+        }
+    })
+}
+
+unsafe extern "C" fn free_cb<H: GcHooks, const EMBEDDABLE: bool>(ptr: *mut c_void) {
+    let free = || {
+        let Some(data) = NonNull::new(ptr) else {
+            return;
+        };
+        H::free(
+            data,
+            &Freeing {
+                _not_send: PhantomData,
+            },
+        );
+        if !EMBEDDABLE {
+            // SAFETY: the data `rb_data_typed_object_zalloc`'s `xcalloc`
+            // made (`GcHooks`' contract), at its last access: the object is
+            // being collected. An embeddable type's memory is Ruby's.
+            unsafe { rb_sys::ruby_xfree(ptr) }
+        }
+    };
+    if EMBEDDABLE {
+        crate::no_unwind::must_not_unwind::<crate::no_unwind::GcFreeEmbedded, _>(free)
+    } else {
+        crate::no_unwind::must_not_unwind::<crate::no_unwind::GcFree, _>(free)
+    }
+}
+
+unsafe extern "C" fn size_cb<H: GcHooks, const EMBEDDABLE: bool>(
+    ptr: *const c_void,
+) -> rb_sys::size_t {
+    crate::no_unwind::must_not_unwind::<crate::no_unwind::GcMemsize, _>(|| {
+        let bytes = match NonNull::new(ptr.cast_mut()) {
+            Some(data) => H::memsize(data, EMBEDDABLE),
+            None => 0,
+        };
+        rb_sys::size_t::try_from(bytes).unwrap_or(rb_sys::size_t::MAX)
+    })
+}
+
 impl DataType {
     /// A type named `name` (what Ruby calls it in its messages and
     /// `ObjectSpace`), deriving from `parent` (`None` for a base type), with
-    /// its GC callbacks and its [`DataFlags`].
-    pub const fn new(
+    /// its GC [`Callbacks`] and its [`DataFlags`].
+    pub(crate) const fn new(
         name: &'static core::ffi::CStr,
         parent: Option<&'static DataType>,
-        dmark: rb_sys::RUBY_DATA_FUNC,
-        dfree: rb_sys::RUBY_DATA_FUNC,
-        dsize: Option<unsafe extern "C" fn(*const core::ffi::c_void) -> rb_sys::size_t>,
+        callbacks: Callbacks,
         flags: DataFlags,
     ) -> DataType {
         /* Zero first, then set only the fields used: Ruby's partial-initialiser
@@ -113,9 +280,9 @@ impl DataType {
         // is Ruby's own initial state for the fields not set below.
         let mut t: rb_data_type_t = unsafe { core::mem::zeroed() };
         t.wrap_struct_name = name.as_ptr();
-        t.function.dmark = dmark;
-        t.function.dfree = dfree;
-        t.function.dsize = dsize;
+        t.function.dmark = Some(callbacks.mark);
+        t.function.dfree = Some(callbacks.free);
+        t.function.dsize = Some(callbacks.size);
         /* No compaction callback (`dcompact` stays None): an object's only
          * values are its slots, marked pinned. */
         t.parent = match parent {
@@ -138,12 +305,17 @@ impl DataType {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::ffi::c_void;
 
     unsafe extern "C" fn mark(_: *mut c_void) {}
     unsafe extern "C" fn free(_: *mut c_void) {}
     unsafe extern "C" fn size(_: *const c_void) -> rb_sys::size_t {
         0
+    }
+
+    /// A type of `flags`, with callbacks that do nothing: set by hand (this
+    /// module's own fields), so the test links without Ruby.
+    fn a_type(flags: DataFlags) -> DataType {
+        DataType::new(c"nupur::test", None, Callbacks { mark, free, size }, flags)
     }
 
     /// The table's words past the three callbacks `DataType::new` sets are
@@ -152,14 +324,7 @@ mod tests {
     /// reserve is a callback Ruby would call.
     #[test]
     fn the_callback_table_leaves_what_it_does_not_set_zero() {
-        let ty = DataType::new(
-            c"nupur::test",
-            None,
-            Some(mark),
-            Some(free),
-            Some(size),
-            DataFlags::SEPARATE,
-        );
+        let ty = a_type(DataFlags::SEPARATE);
         let table = &ty.0.function;
         assert!(table.dmark.is_some() && table.dfree.is_some() && table.dsize.is_some());
         assert!(table.dcompact.is_none());
@@ -178,14 +343,7 @@ mod tests {
         const SHAREABLE_BIT: VALUE =
             rb_sys::rbimpl_typeddata_flags::RUBY_TYPED_FROZEN_SHAREABLE as VALUE;
         for flags in [DataFlags::SEPARATE, DataFlags::EMBEDDABLE] {
-            let asked = DataType::new(
-                c"nupur::test",
-                None,
-                Some(mark),
-                Some(free),
-                Some(size),
-                flags.frozen_shareable(),
-            );
+            let asked = a_type(flags.frozen_shareable());
             assert_eq!(asked.0.flags & SHAREABLE_BIT, SHAREABLE_BIT);
         }
     }
@@ -196,14 +354,7 @@ mod tests {
         const SHAREABLE: VALUE =
             rb_sys::rbimpl_typeddata_flags::RUBY_TYPED_FROZEN_SHAREABLE as VALUE;
         for flags in [DataFlags::SEPARATE, DataFlags::EMBEDDABLE] {
-            let ty = DataType::new(
-                c"nupur::test",
-                None,
-                Some(mark),
-                Some(free),
-                Some(size),
-                flags,
-            );
+            let ty = a_type(flags);
             assert_eq!(ty.0.flags & SHAREABLE, 0);
         }
     }

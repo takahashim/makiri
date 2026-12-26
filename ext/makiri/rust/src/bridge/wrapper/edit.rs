@@ -9,7 +9,7 @@ use super::*;
 
 /* ---- the edit versions ---- */
 
-/// What an edit changes, and so which version counts it ([`record_edit`]).
+/// What an edit changes, and so which version counts it ([`record_edit_in`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum EditKind {
     /// A child list of a node the document owns - attached, detached or inside
@@ -47,11 +47,8 @@ pub enum EditKind {
 ///
 /// Recording after the change instead would miss an edit that panics, or
 /// fails having changed something, and leave a reader trusting a stale cache.
-pub fn record_edit(rb_doc: Value, kind: EditKind) {
-    record_edit_in(&doc_known(rb_doc), kind);
-}
-
-/// [`record_edit`] for a caller that already holds the Document's handle.
+///
+/// Taken by the Document's handle, which every caller holds for the edit.
 pub fn record_edit_in(doc: &DocHandle, kind: EditKind) {
     doc.data().update_edits(|e| e.record(kind));
 }

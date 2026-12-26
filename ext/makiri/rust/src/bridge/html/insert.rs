@@ -17,7 +17,7 @@ struct Adoption<'a> {
     /// for the copy, too.
     source: HtmlWrite<'a>,
     /// The source's Document, whose tree version the release bumps.
-    src_document: Value,
+    src_document: &'a DocHandle,
     /// The original, in the source document.
     src: RawNode,
 }
@@ -27,9 +27,14 @@ impl Adoption<'_> {
     /// the whole reads as a move, and drop that document's indexes, which
     /// still list it. A fragment gives up its children (the DOM leaves a
     /// spliced one empty); anything else leaves its parent. Recorded before
-    /// the change (`record_edit`). The source's write ends with this.
-    fn finish(mut self) {
-        record_edit(self.src_document, EditKind::ChildList);
+    /// the change (`record_edit_in`). The source's write ends with this;
+    /// true when the edit dropped the source's document-order index, which
+    /// the caller then gives back ([`account_dropped_order`]).
+    ///
+    /// [`account_dropped_order`]: crate::bridge::wrapper::account_dropped_order
+    fn finish(mut self) -> bool {
+        record_edit_in(self.src_document, EditKind::ChildList);
+        let dropped = self.source.parsed().has_doc_order();
         let mut d = self.source.edit();
         let n = d.node(self.src);
         if n.node_type() == NodeType::DocumentFragment {
@@ -37,6 +42,7 @@ impl Adoption<'_> {
         } else if n.parent().is_some() {
             d.detach(self.src);
         }
+        dropped
     }
 }
 
@@ -91,7 +97,7 @@ pub fn insert(
      * and kept as a reference: in the receiver's document it is read through
      * the edit's own borrow, never through a second one. */
     let incoming = node_ref(incoming_doc, key)?;
-    let incoming_handle = doc_known(incoming_doc);
+    let incoming_handle = doc_known(incoming_doc)?;
     /* From another document, the argument's own document is written too, so
      * it is taken for the edit before anything changes ([`Adoption::source`]).
      * Nothing between here and the release runs Ruby. */
@@ -99,7 +105,7 @@ pub fn insert(
         true => None,
         false => Some(Adoption {
             source: html_write(&incoming_handle)?,
-            src_document: incoming_doc,
+            src_document: &incoming_handle,
             src: incoming,
         }),
     };
@@ -140,9 +146,13 @@ pub fn insert(
     let Some(adoption) = adoption else {
         return Ok(rb_incoming);
     };
-    adoption.finish();
+    let src_document = adoption.src_document;
+    let dropped = adoption.finish();
     /* The document that grew is the receiver's, by the copy; the original's
-     * only lost a link. */
-    crate::bridge::wrapper::account_growth(ruby, document);
+     * only lost a link, and its document-order index if it kept one. */
+    crate::bridge::wrapper::account_growth(ruby, document)?;
+    if dropped {
+        crate::bridge::wrapper::account_dropped_order(ruby, src_document);
+    }
     wrap_html_node(ruby, placed, document)
 }

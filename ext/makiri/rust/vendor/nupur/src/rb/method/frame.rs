@@ -13,8 +13,8 @@ use crate::rb::value::Value;
 /// the current frame.
 #[inline]
 pub fn block_given(ruby: &Ruby) -> bool {
-    // SAFETY: under the GVL (`&Ruby`); a read of the current control frame.
-    unsafe { nupur_sys::non_raising::rb_block_given_p(ruby.sys()) != 0 }
+    /* Under the GVL (`&Ruby`); a read of the current control frame. */
+    nupur_sys::non_raising::rb_block_given_p(ruby.sys()) != 0
 }
 
 /// Yield `v` to the method's block (`rb_yield`): the caller's Ruby, which
@@ -77,5 +77,5 @@ pub fn yield_dropping_error_for_test(ruby: &Ruby) {
 #[inline]
 pub fn keyword_given(ruby: &Ruby) -> bool {
     // SAFETY: under the GVL (`&Ruby`); a read of the current control frame.
-    unsafe { nupur_sys::non_raising::rb_keyword_given_p(ruby.sys()) != 0 }
+    nupur_sys::non_raising::rb_keyword_given_p(ruby.sys()) != 0
 }

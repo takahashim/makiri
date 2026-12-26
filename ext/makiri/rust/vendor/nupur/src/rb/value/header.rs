@@ -8,7 +8,7 @@
 
 use core::ffi::c_int;
 
-use super::{AsSys, RString};
+use super::RString;
 
 /// A String's coderange, as Ruby caches it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -23,14 +23,13 @@ impl RString {
     /// The header's flags word.
     #[inline]
     fn flags(self) -> usize {
-        // SAFETY: a String is a heap object, whose header starts with
-        // `RBasic`; reading its flags runs no Ruby.
-        unsafe { nupur_sys::non_raising::rbasic_flags(self.as_sys()) }
+        /* Reading a String's flags runs no Ruby. */
+        nupur_sys::non_raising::string_flags(self.proof())
     }
 
     /// The String's cached coderange - a read of its header flags, which
     /// never scans and never allocates.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn enc_coderange(self) -> Coderange {
         const MASK: usize = nupur_sys::ruby_coderange_type::RUBY_ENC_CODERANGE_MASK as usize;
         const SEVEN: usize = nupur_sys::ruby_coderange_type::RUBY_ENC_CODERANGE_7BIT as usize;
@@ -47,7 +46,7 @@ impl RString {
     /// The String's encoding index, read from its flags where Ruby keeps it
     /// inline (every encoding below `RUBY_ENCODING_INLINE_MAX`, the builtin
     /// three among them), and looked up only past that.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn encoding_index(self) -> c_int {
         use nupur_sys::ruby_encoding_consts::{
             RUBY_ENCODING_INLINE_MAX, RUBY_ENCODING_MASK, RUBY_ENCODING_SHIFT,
@@ -56,8 +55,7 @@ impl RString {
         let bits = (self.flags() & RUBY_ENCODING_MASK as usize) >> RUBY_ENCODING_SHIFT as u32;
         let inline = c_int::try_from(bits).unwrap_or(c_int::MAX);
         if inline == RUBY_ENCODING_INLINE_MAX as c_int {
-            // SAFETY: a live String, by type.
-            unsafe { nupur_sys::non_raising::enc_get_index_of_string(self.as_sys()) }
+            nupur_sys::non_raising::string_encoding_index(self.proof())
         } else {
             inline
         }

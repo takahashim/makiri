@@ -28,16 +28,18 @@ pub struct HtmlEdit<'a> {
     /// reads borrow. A COPY of the receiver is not covered; reads go through
     /// the receiver itself.
     this: &'a mut HtmlSelf,
+    /// For the report after an edit that dropped the document-order index.
+    ruby: &'a Ruby,
 }
 
 /// Clear the receiver for an edit. Convert every argument after this and
 /// before [`HtmlEdit::with_tree`].
-pub fn edit<'a>(ruby: &Ruby, this: &'a mut HtmlSelf) -> Result<HtmlEdit<'a>, Error> {
+pub fn edit<'a>(ruby: &'a Ruby, this: &'a mut HtmlSelf) -> Result<HtmlEdit<'a>, Error> {
     this.value.check_frozen()?;
     check_attr_owner_frozen(this)?;
     /* Before any argument is converted: see `account_growth`. */
     crate::bridge::wrapper::account_growth_of(ruby, &this.document);
-    Ok(HtmlEdit { this })
+    Ok(HtmlEdit { this, ruby })
 }
 
 /// An Attr receiver's edit changes its OWNER's attribute list, so a frozen
@@ -79,7 +81,7 @@ impl<'a> HtmlEdit<'a> {
     /// checks first so a frozen receiver is reported ahead of a bad argument. It takes the token, so a caller cannot reach for the
     /// document a second time after running Ruby.
     ///
-    /// It counts as a change to a child list ([`record_edit`]); an
+    /// It counts as a change to a child list ([`record_edit_in`]); an
     /// attribute edit takes [`HtmlEdit::with_attributes`] instead, and a
     /// character-data edit [`HtmlEdit::with_data`].
     pub fn with_tree<R>(
@@ -91,7 +93,7 @@ impl<'a> HtmlEdit<'a> {
 
     /// [`HtmlEdit::with_tree`] for an edit of ATTRIBUTES only - an element's,
     /// or an Attr node's value - which changes no child list: it counts
-    /// towards the attribute version ([`record_edit`]) instead of the tree
+    /// towards the attribute version ([`record_edit_in`]) instead of the tree
     /// version.
     pub fn with_attributes<R>(
         self,
@@ -121,9 +123,18 @@ impl<'a> HtmlEdit<'a> {
         /* The receiver is not frozen - checked just now - and the guard refuses any other
          * read still held. `f` runs no Ruby (this method's contract with its
          * callers), and the guard goes with it. `edit` drops the indexes. */
-        let mut write = html_write(&self.this.document)?;
-        let mut doc = write.edit();
-        Ok(f(&mut doc, self.this.raw()))
+        let (r, dropped) = {
+            let mut write = html_write(&self.this.document)?;
+            let dropped = write.parsed().has_doc_order();
+            let mut doc = write.edit();
+            (f(&mut doc, self.this.raw()), dropped)
+        };
+        /* The write is over: the report may run a collection, and the
+         * arguments were converted to copies before `f`. */
+        if dropped {
+            crate::bridge::wrapper::account_dropped_order(self.ruby, &self.this.document);
+        }
+        Ok(r)
     }
 }
 

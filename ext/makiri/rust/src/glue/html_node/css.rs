@@ -59,6 +59,14 @@ fn matches(ruby: &Ruby, this: HtmlSelf, args: &[Value]) -> Result<bool, Error> {
 }
 
 /// From `Init_makiri`.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 pub fn init_css(ruby: &Ruby) -> Result<(), Error> {
     let m = MOD_HTML_NODE_METHODS.defined(ruby)?;
     m.define_method("css", method!(css, -1))?;

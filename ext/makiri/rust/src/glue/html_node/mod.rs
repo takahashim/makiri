@@ -58,6 +58,14 @@ pub fn init(ruby: &Ruby) -> Result<(), Error> {
 }
 
 /// The readers, identity, and the DocumentType and `<template>` accessors.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 fn init_read(ruby: &Ruby) -> Result<(), Error> {
     let m = MOD_HTML_NODE_METHODS.defined(ruby)?;
 
@@ -147,6 +155,14 @@ fn init_read(ruby: &Ruby) -> Result<(), Error> {
 }
 
 /// The mutators and the Document factories.
+#[cfg_attr(
+    dylint_lib = "nupur_lints",
+    allow(
+        runs_callers_ruby,
+        reason = "definitions made from Init_makiri: what they run is the `inherited`, `method_added` \
+                  and `const_added` hooks the loading program defined, with nothing borrowed"
+    )
+)]
 fn init_mutate(ruby: &Ruby) -> Result<(), Error> {
     let m = MOD_HTML_NODE_METHODS.defined(ruby)?;
     let doc = CLASS_HTML_DOCUMENT.defined(ruby)?;

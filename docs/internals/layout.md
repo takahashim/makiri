@@ -257,9 +257,10 @@ of the shipped binary.
 The glue's Ruby-side storage is Ruby's xmalloc, not falloc (see
 `engine_rules.md`). falloc's `try_box` holds an `unsafe` block, because a
 fallible `Box<T>` has no stable safe spelling; that is why falloc is a crate
-of its own. Outside Nupur the only others are `Init_makiri`'s call to
-`run_init` (`src/init.rs`) and the `rake no_unwind` check build's sites
-(`engine/src/no_unwind.rs`); `rake unsafe:boundaries` counts each.
+of its own. Outside Nupur the only other `unsafe` is at the `rake no_unwind`
+check build's sites (`engine/src/no_unwind.rs`): `Init_makiri` is written
+by `nupur::init!`, whose one `unsafe` is Nupur's. `rake unsafe:boundaries`
+counts each.
 
 ## The engine boundary
 
@@ -281,15 +282,18 @@ as is the wrap-then-store constructor; a raise becomes `Err` there.
 
 These gates hold the boundary:
 
-- `rake unsafe:boundaries`. The crate denies `unsafe_code` (`lib.rs`), so
-  every file that needs it carries an `allow`, and the script holds each
-  one's count exactly: a new file fails even where a parent module's `allow`
-  kept rustc quiet. It also counts every `forbid` file. `rake unsafe:fix`
-  rewrites both records from the tree, but not the `static mut` table.
+- `rake unsafe:boundaries`. The extension forbids `unsafe_code` at its root
+  (`lib.rs`), so none of its files can use any. In the crates that need some
+  (falloc, the engine's `no_unwind` check build, the Lexbor reference), every
+  file that does carries an `allow`, and the script holds each one's count
+  exactly: a new file fails even where a parent module's `allow` kept rustc
+  quiet. It also counts every `forbid` file. `rake unsafe:fix` rewrites both
+  records from the tree, but not the `static mut` table.
 - `bridge/**` and `glue/**` are fully safe: their module roots carry
   `#![forbid(unsafe_code)]`, as the engine's root does for the whole engine.
-  The gate pins the roots in `FORBID_ROOTS` (`bridge`, `glue` and the
-  engine's `css_match`, `selectors`, `xml` and `xpath`).
+  The gate pins the roots in `FORBID_ROOTS` (the extension's `lib.rs`,
+  `bridge`, `glue` and the engine's `css_match`, `selectors`, `xml` and
+  `xpath`).
 - rb-sys is `nupur_sys`'s alone among the shipped crates: the extension,
   the engine and Nupur do not depend on it, so none can name Ruby's C API,
   and `nupur_sys` re-exports no C function and no `VALUE`. (Nupur's test
