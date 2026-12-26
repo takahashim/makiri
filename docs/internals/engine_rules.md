@@ -27,6 +27,9 @@ A plain call survives under
 known and a failure part-way could not be undone (a compaction sized to its
 total, a push back after a pop). Keep those few and say why.
 
+The list holds every entry of Nupur's (`vendor/nupur/clippy.toml`, by which
+clippy lints the copy), so whatever the layer refuses is refused here too.
+
 ### Sorting
 
 `clippy.toml` also bans std's STABLE sorts (`sort`, `sort_by`,

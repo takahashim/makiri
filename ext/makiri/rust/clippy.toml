@@ -26,11 +26,11 @@ large-error-threshold = 288
 disallowed-methods = [
   { path = "std::boxed::Box::new", reason = "aborts on OOM; use falloc::try_box" },
   # `to_vec` is the same allocation as `Vec::from` under a friendlier name, and
-  # it was one of the holes this list had. Its sibling `ToOwned::to_owned` is NOT
-  # banned here, because it cannot be: on a `&str` it builds the String of a Ruby
-  # exception message, which the glue is right to allocate infallibly on a path
-  # that is already raising. The rule is per-LAYER and clippy.toml is crate-wide,
-  # so the layer half is `rake dylint`'s `infallible_allocation`.
+  # it was one of the holes this list had. Its sibling `ToOwned::to_owned` is
+  # banned below with the rest of Nupur's list: an exception message, which
+  # once was a String built by it, is an inline `Msg` now. `rake dylint`'s
+  # `infallible_allocation` holds the same rule by resolved path, `format!` and
+  # `vec!` included, in the shipped crate.
   { path = "slice::to_vec", reason = "aborts on OOM; use falloc::try_to_vec" },
   { path = "alloc::vec::Vec::with_capacity", reason = "aborts on OOM; use falloc::try_vec_with_capacity" },
   { path = "alloc::vec::Vec::reserve", reason = "aborts on OOM; use Reserve::falloc_reserve" },
@@ -87,4 +87,31 @@ disallowed-methods = [
   { path = "std::collections::HashSet::insert", reason = "grows and aborts on OOM; use SetInsert::falloc_insert" },
   { path = "std::collections::HashMap::entry", reason = "an insert through it grows and aborts on OOM; falloc_reserve(1) first, under an allow" },
   { path = "core::iter::Iterator::collect", reason = "a collection built by it grows and aborts on OOM; push with falloc" },
+  # The rest of Nupur's list (`vendor/nupur/clippy.toml`, which the copy is
+  # linted by): every other way std makes, grows or reallocates a container.
+  # Makiri's list was a subset of it; these are the entries it lacked.
+  { path = "alloc::string::String::with_capacity", reason = "allocates and aborts on OOM" },
+  { path = "alloc::string::String::reserve", reason = "grows and aborts on OOM" },
+  { path = "alloc::string::String::reserve_exact", reason = "grows and aborts on OOM" },
+  { path = "alloc::string::String::try_reserve", reason = "not injectable; use falloc" },
+  { path = "alloc::string::String::try_reserve_exact", reason = "not injectable; use falloc" },
+  { path = "alloc::string::String::insert", reason = "grows and aborts on OOM" },
+  { path = "alloc::string::String::insert_str", reason = "grows and aborts on OOM" },
+  { path = "alloc::string::String::shrink_to", reason = "reallocs and aborts on OOM; reserve exact and never grow past len" },
+  { path = "alloc::string::String::into_boxed_str", reason = "reallocs and aborts on OOM" },
+  { path = "alloc::vec::Vec::splice", reason = "grows and aborts on OOM" },
+  { path = "alloc::vec::from_elem", reason = "vec![x; n]: allocates and aborts on OOM; use falloc" },
+  { path = "alloc::collections::VecDeque::with_capacity", reason = "allocates and aborts on OOM" },
+  { path = "alloc::collections::VecDeque::reserve", reason = "grows and aborts on OOM" },
+  { path = "alloc::collections::VecDeque::insert", reason = "grows and aborts on OOM" },
+  { path = "alloc::borrow::ToOwned::to_owned", reason = "allocates and aborts on OOM; use falloc" },
+  { path = "alloc::string::ToString::to_string", reason = "allocates and aborts on OOM" },
+  { path = "alloc::fmt::format", reason = "format!: allocates and aborts on OOM; an error message is a Msg" },
+  { path = "slice::concat", reason = "allocates and aborts on OOM" },
+  { path = "slice::join", reason = "allocates and aborts on OOM" },
+  { path = "slice::repeat", reason = "allocates and aborts on OOM" },
+  { path = "str::repeat", reason = "allocates and aborts on OOM" },
+  { path = "std::boxed::Box::pin", reason = "allocates and aborts on OOM" },
+  { path = "std::rc::Rc::new", reason = "allocates and aborts on OOM" },
+  { path = "std::sync::Arc::new", reason = "allocates and aborts on OOM" },
 ]

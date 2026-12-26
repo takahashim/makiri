@@ -122,6 +122,10 @@ impl Budget {
              * to the falloc line: a fixed few dozen bytes per run, before any
              * input is read, and stable Rust has no fallible `Rc`. Removing
              * it means a borrowed sink (`ErrSink<'a>`) through every layer. */
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "the engine's one infallible allocation: a fixed few dozen bytes per run, and no fallible Rc on stable"
+            )]
             err: Rc::new(RefCell::new(Error::new())),
         }
     }
