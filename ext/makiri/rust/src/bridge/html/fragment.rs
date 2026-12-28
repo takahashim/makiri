@@ -18,10 +18,14 @@ use crate::bridge::ruby::makiri_error;
 use crate::bridge::html::{html_node_key, with_html_node, wrap_html_node};
 use crate::bridge::ruby::is_kind_of;
 use crate::bridge::string::{ruby_verified_text, HtmlSource};
-use crate::bridge::wrapper::{doc_known, html_doc_check, html_read, new_html_document, DocHandle};
+use crate::bridge::wrapper::{
+    doc_known, html_doc_check, html_read, new_html_document, with_html_parsed_known, DocHandle,
+};
 pub use crate::html_dom::fragment::FragmentTag;
 use crate::html_dom::fragment::{FragmentContext, FragmentError, TransientFragment};
-use crate::html_dom::html::{Detached, HtmlDoc, HtmlDocMut, HtmlNode, HtmlNodeKey, Place, RawNode};
+use crate::html_dom::html::{
+    CompatMode, Detached, HtmlDoc, HtmlDocMut, HtmlNode, HtmlNodeKey, Place, RawNode,
+};
 use crate::html_dom::post_parse::parse_html;
 pub use crate::html_dom::tree_guard::ParseLimits;
 use crate::init::CLASS_NODE;
@@ -66,20 +70,27 @@ impl ContextArg {
         }
         Ok(ContextArg::Element(ContextElement { key, document }))
     }
+
+    /// The mode a fragment is parsed in here: the element's document's, or
+    /// no-quirks for a named context, which has no document.
+    fn compat_mode(&self) -> Result<CompatMode, Error> {
+        match self {
+            ContextArg::Tag(_) => Ok(CompatMode::NoQuirks),
+            ContextArg::Element(el) => {
+                with_html_parsed_known(el.document, |p| p.arena().compat_mode())
+            }
+        }
+    }
 }
 
-/// Resolve the Ruby `context:` argument against `document`.
+/// Resolve the Ruby `context:` argument.
 ///
 /// Nokogiri's `context:`: nil is `<body>` in the HTML namespace; a String names
 /// an HTML-namespace tag, except "svg" / "math" which name the foreign roots;
 /// an element is the context itself (the only way to reach a foreign non-root
 /// context such as SVG `<desc>`), and may belong to another document -
 /// `DocumentFragment.parse`'s always does. `Err` for an unusable one.
-pub fn resolve_fragment_context(
-    ruby: &Ruby,
-    document: Value,
-    context: Option<Value>,
-) -> Result<ContextArg, Error> {
+pub fn resolve_fragment_context(ruby: &Ruby, context: Option<Value>) -> Result<ContextArg, Error> {
     let Some(context) = context.filter(|c| !c.is_nil()) else {
         return Ok(ContextArg::Tag(FragmentTag::BODY));
     };
@@ -108,7 +119,6 @@ pub fn resolve_fragment_context(
     if name.eq_ignore_ascii_case(b"math") {
         return Ok(ContextArg::Tag(FragmentTag::MATH));
     }
-    html_doc_check(document)?;
     /* Only a built-in tag names a context, looked up in the static table
      * alone: the document's own names (a custom element it holds) would
      * make the answer depend on what the document contains - `"my-el"`
@@ -241,10 +251,18 @@ pub fn build_fragment(
 /// The standalone fragment's backing document: a throwaway
 /// `<html><body></body></html>` shell, owned by the fragment's wrapper once
 /// that is made; until then, by the handle returned here.
-pub fn fragment_shell_document(ruby: &Ruby) -> Result<DocHandle, Error> {
+///
+/// It is in the mode the fragment is parsed in, not the quirks mode its own
+/// markup would give it: a document's mode decides whether CSS class and id
+/// matching ignores case, and how an `inner_html=` inside the fragment is
+/// parsed.
+pub fn fragment_shell_document(ruby: &Ruby, at: &ContextArg) -> Result<DocHandle, Error> {
     const SHELL: &[u8] = b"<html><body></body></html>";
+    let mode = at.compat_mode()?;
     new_html_document(ruby, || {
-        parse_html(SHELL, true, ParseLimits::DEFAULT)
-            .map_err(|_| makiri_error("failed to create fragment document"))
+        let mut parsed = parse_html(SHELL, true, ParseLimits::DEFAULT)
+            .map_err(|_| makiri_error("failed to create fragment document"))?;
+        parsed.set_compat_mode(mode);
+        Ok(parsed)
     })
 }

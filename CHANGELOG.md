@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+* The document behind a `DocumentFragment.parse` fragment is in the mode the
+  fragment was parsed in: no-quirks, or that of the document whose element is
+  the `context:`. It was always in quirks mode, so `fragment.css(".foo")`
+  found `class="Foo"`, and an `inner_html=` inside the fragment nested a
+  `<table>` in the `<p>` before it.
+
 ## [0.17.1] - 2026-12-06
 
 ### Changed

@@ -890,10 +890,10 @@ Copies - `clone_node`, `import_node`, an insert from another document, a
 fragment's import - are `html/dom/copy.rs` for a copy between HTML
 documents (`HtmlDocMut::import` / `copy`) and `html/dom/cross_import.rs` for
 one between XML and HTML (`HtmlDocMut::import_xml`).
-`DocumentFragment.parse(html)` (own backing doc) and
-`Document#fragment(html)` (bound to a doc) parse in a throwaway document
-(`html::fragment`) and import each child; inserting a fragment splices its
-**children**.
+`DocumentFragment.parse(html)` (own backing doc, given the compat mode the
+fragment is parsed in) and `Document#fragment(html)` (bound to a doc) parse
+in a throwaway document (`html::fragment`) and import each child; inserting a
+fragment splices its **children**.
 
 ### The insertion rules
 

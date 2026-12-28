@@ -13,7 +13,7 @@ use core::ptr::NonNull;
 use super::edit::{HtmlDocMut, HtmlNewNodes};
 use super::handle::{HtmlDoc, HtmlNode, RawNode, TagId};
 use super::index::{DocOrder, DomIndex, TextIndex, TextRun};
-use super::{Document, DomOom, NodeId};
+use super::{CompatMode, Document, DomOom, NodeId};
 use crate::source_lines::Lines;
 
 /// The identity of a live parsed document: the address of its
@@ -89,6 +89,13 @@ impl HtmlParsed {
     /// Record the encoding the document was read in.
     pub fn set_encoding(&mut self, name: &'static str) {
         self.encoding = name;
+    }
+
+    /// Put the document in `mode`: for the document behind a standalone
+    /// fragment, whose markup is a fixed shell, so that the DOCTYPE it lacks
+    /// says nothing about the fragment.
+    pub fn set_compat_mode(&mut self, mode: CompatMode) {
+        self.doc.set_compat_mode(mode);
     }
 
     /// The document, for reading.

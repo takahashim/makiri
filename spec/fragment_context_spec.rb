@@ -64,4 +64,35 @@ RSpec.describe "fragment parsing in an API-made context" do
       end
     end
   end
+
+  # The document behind a standalone fragment is in the mode the fragment is
+  # parsed in. It was in quirks mode whatever the context, so `.foo` matched
+  # `class="Foo"`, and an `inner_html=` inside the fragment was parsed by the
+  # quirks rules when the fragment itself was not.
+  describe "the mode of a standalone fragment's document" do
+    in_doc = ->(doctype) { Makiri::HTML("#{doctype}<div></div>").at_css("div") }
+    {
+      "no context"                              => [-> {}, 0],
+      "a named context"                         => [-> { "div" }, 0],
+      "an element of a no-quirks document"      => [-> { in_doc.("<!DOCTYPE html>") }, 0],
+      "an element of a quirks document"         => [-> { in_doc.("") }, 1],
+      "an element of a limited-quirks document" =>
+        [-> { in_doc.(%(<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "x">)) }, 2],
+    }.each do |what, (make_context, mode)|
+      it "is the mode the fragment is parsed in, for #{what}" do
+        context = make_context.call
+        frag = Makiri::DocumentFragment.parse(%(<p class="Foo" id="Bar">x</p><div></div>), context: context)
+        expect(frag.document.quirks_mode).to eq(mode)
+
+        folded = mode == 1 ? 1 : 0
+        expect([frag.css(".Foo").size, frag.css("#Bar").size]).to eq([1, 1])
+        expect([frag.css(".foo").size, frag.css("#bar").size]).to eq([folded, folded])
+
+        div = frag.at_css("div")
+        div.inner_html = "<p><table></table>"
+        parsed = Makiri::DocumentFragment.parse("<p><table></table>", context: context)
+        expect(div.inner_html).to eq(parsed.to_html)
+      end
+    end
+  end
 end

@@ -120,7 +120,7 @@ fn doc_errors(_ruby: &Ruby, self_: Value) -> Result<Value, Error> {
 /// `context` defaults to `<body>`, the limits to `ParseLimits::DEFAULT` (see
 /// `glue::kwargs::parse_limits`).
 fn doc_fragment(ruby: &Ruby, self_: Value, args: &[Value]) -> Result<Value, Error> {
-    fragment_from_args(ruby, args, |_| {
+    fragment_from_args(ruby, args, |_, _| {
         crate::bridge::wrapper::HTML_DOC_TYPE.check(self_)
     })
 }
@@ -131,7 +131,10 @@ fn doc_fragment(ruby: &Ruby, self_: Value, args: &[Value]) -> Result<Value, Erro
 fn fragment_from_args(
     ruby: &Ruby,
     args: &[Value],
-    document: impl FnOnce(&Ruby) -> Result<crate::bridge::wrapper::DocHandle, Error>,
+    document: impl FnOnce(
+        &Ruby,
+        &fragment::ContextArg,
+    ) -> Result<crate::bridge::wrapper::DocHandle, Error>,
 ) -> Result<Value, Error> {
     let a = crate::bridge::args::scan(ruby, args, crate::bridge::args::Shape::with_keywords(1, 0))?;
     let kw = crate::bridge::args::Kwargs::from_scan(a.keywords());
@@ -146,16 +149,17 @@ fn fragment_from_args(
         ],
     )?;
     let context = kw.value(&crate::glue::kwargs::CONTEXT)?;
-    /* Read before the backing document is made, so a bad value costs nothing. */
+    /* Read before the backing document is made, so a bad value costs nothing,
+     * and that document takes the mode the context is parsed in. */
     let limit = crate::glue::kwargs::parse_limits(
         kw.value(&crate::glue::kwargs::MAX_TREE_DEPTH)?,
         kw.value(&crate::glue::kwargs::MAX_AMPLIFICATION)?,
     )?;
+    let at = fragment::resolve_fragment_context(ruby, context)?;
     /* Held to the end: a new backing document is this frame's alone until
      * the fragment's wrapper keeps it, and everything below reads it. */
-    let held = document(ruby)?;
+    let held = document(ruby, &at)?;
     let document = held.value();
-    let at = fragment::resolve_fragment_context(ruby, document, context)?;
     let html = crate::bridge::ruby::string_arg(a.required(0))?;
     fragment::build_fragment(ruby, document, html, at, limit)
 }
