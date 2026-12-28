@@ -8,6 +8,7 @@ INVARIANT_CHECKS = [
   ["check_import_clone.rb",       %w[]],
   ["check_tree_invariants.rb",    %w[html xml]],
   ["check_index_staleness.rb",    %w[html xml]],
+  ["check_frozen_nodes.rb",       %w[html xml]],
   ["check_serialize_fixpoint.rb", %w[html xml]],
   ["check_text_input.rb",         nil],           # takes no count
 ].freeze

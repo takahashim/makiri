@@ -75,6 +75,10 @@ pub struct DocData {
     /// Where `child_count` / `child_at` last were ([`ChildPositionMemo`]).
     /// Allocates nothing until the first of them records.
     pub(super) child_memo: RefCell<ChildPositionMemo>,
+    /// Whether an Attr of the document was ever wrapped. Where none was -
+    /// attributes read and set by name wrap none - none can be frozen, and a
+    /// setter need not look ([`has_attr_wrapper`]).
+    pub(super) attr_wrapped: Cell<bool>,
     /// The content's document stamp, set with it (0 before): the node table
     /// is keyed by a node's index alone, and a lookup is for a node of this
     /// document only when the stamp in its handle is this one.
@@ -279,6 +283,7 @@ fn new_document(
         edits: Cell::new(EditState::default()),
         chunks: Cell::new(0),
         child_memo: RefCell::new(ChildPositionMemo::default()),
+        attr_wrapped: Cell::new(false),
         stamp: Cell::new(0),
     };
     ty.wrap_hidden::<Value>(

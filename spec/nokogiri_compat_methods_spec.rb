@@ -145,6 +145,14 @@ RSpec.describe "Nokogiri-compatible convenience methods" do
       expect(doc.title).to eq("Hello")
       expect(doc.at_css("head title")).not_to be_nil
     end
+
+    # Each made its element, put it in <head>, and only then read the value.
+    it "leaves the document as it is when the value is no String, as #meta_encoding= does" do
+      before = doc.to_html
+      expect { doc.title = nil }.to raise_error(TypeError)
+      expect { doc.meta_encoding = :utf8 }.to raise_error(TypeError)
+      expect(doc.to_html).to eq(before)
+    end
   end
 
   describe "Node#matches?" do

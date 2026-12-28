@@ -2,8 +2,29 @@
 
 ## [Unreleased]
 
+### Changed
+
+* A frozen node keeps its children, its attributes and, for an Attr, its
+  value, whichever node an edit is called on, in HTML and XML. On a child of
+  a frozen node, `remove`, `replace`, `outer_html=` and a sibling insertion
+  raise `FrozenError`, as does moving the child elsewhere. So do `root=` on a
+  frozen XML Document, `inner_html=` on a `<template>` with a frozen
+  `#content_fragment`, and `el["href"] = v` on an element with a frozen
+  `href` Attr. They changed the frozen node. As with a frozen Array, the
+  children can still be edited themselves, and a frozen child can still be
+  dropped by its parent's `content=`.
+* `title=` and `meta_encoding=` on a frozen HTML Document raise `FrozenError`.
+  They wrote into its `<head>`.
+* Every mutator refuses a frozen receiver before it looks at its arguments.
+  `XML::Document#root=`, `Document#remove`, `XPathContext#node=` and
+  `#register_variables` could raise another error first, and
+  `register_variables({})` raised none.
+
 ### Fixed
 
+* HTML `title=` and `meta_encoding=` leave the document as it is when the value
+  is not a String. They raised `TypeError` having already put an empty
+  `<title>` or `<meta>` in `<head>`.
 * The document behind a `DocumentFragment.parse` fragment is in the mode the
   fragment was parsed in: no-quirks, or that of the document whose element is
   the `context:`. It was always in quirks mode, so `fragment.css(".foo")`

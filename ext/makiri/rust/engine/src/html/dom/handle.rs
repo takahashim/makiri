@@ -859,8 +859,15 @@ impl<'d> HtmlElement<'d> {
         })
     }
 
-    /// DOM "get an attribute by namespace and local name".
-    pub fn attr_by_ns(self, ns: Option<NsId>, local: &[u8]) -> Option<HtmlAttr<'d>> {
+    /// DOM "get an attribute by namespace and local name", `ns` a URI or
+    /// `None` for no namespace. The URI is looked up, not interned: one the
+    /// document never interned is one no attribute here carries, and a lookup
+    /// can neither fail nor grow the table.
+    pub fn attr_by_ns(self, ns: Option<&[u8]>, local: &[u8]) -> Option<HtmlAttr<'d>> {
+        let ns = match ns {
+            Some(uri) => Some(self.0.owner_document().lookup_ns(uri)?),
+            None => None,
+        };
         self.attrs()
             .find(|a| a.own_ns() == ns && a.dom_local_name() == local)
     }

@@ -298,7 +298,11 @@ edits the baseline in the same commit as the behaviour change.
   `bridge::html::edit` then `HtmlEdit::with_tree` (XML: `begin_edit`,
   `Editing::with_arena`); arguments are converted between the two. The
   insertion rules are written once, in `dom_rules::check`.
-  `inner_html=` is all or nothing.
+  `inner_html=` is all or nothing. A frozen node keeps what it holds, as a
+  frozen Array does, whichever node an edit is called on: a mutator names the
+  other node it changes (`Reach`). A mutator refuses a frozen receiver before
+  anything else; one written in Ruby that works through another node starts
+  with `check_frozen`.
 
 ## Performance (`performance.md`)
 

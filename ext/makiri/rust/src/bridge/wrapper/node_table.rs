@@ -8,6 +8,7 @@ use crate::bridge::rb::Ruby;
 use crate::bridge::rb::{Error, Value};
 use crate::bridge::ruby::internal_error;
 use crate::bridge::typed::Birth;
+use crate::dom_rules::Tree;
 use crate::node_type::NodeType;
 
 use super::*;
@@ -53,7 +54,8 @@ fn wrap_dom_node_typed<N: NodeHandleSource>(
     known: Option<NodeType>,
     document: Value,
 ) -> Result<Value, Error> {
-    let Some((table, key)) = table_and_key(document, &node)? else {
+    let doc = DOC_TYPE.check(document)?;
+    let Some((table, key)) = table_and_key(&doc, &node) else {
         return Err(internal_error("a node of another document"));
     };
     if let Some(cached) = table.get(key)? {
@@ -65,8 +67,10 @@ fn wrap_dom_node_typed<N: NodeHandleSource>(
             .node_type(document)?
             .ok_or_else(|| internal_error("a node its document does not have"))?,
     };
-    if node_type == NodeType::Document {
-        return Ok(document);
+    match node_type {
+        NodeType::Document => return Ok(document),
+        NodeType::Attribute => doc.data().attr_wrapped.set(true),
+        _ => {}
     }
     let klass = N::classes().class_for(ruby, node_type)?;
     let fresh = N::wrapper_type().wrap(
@@ -85,58 +89,55 @@ fn wrap_dom_node_typed<N: NodeHandleSource>(
     Ok(fresh)
 }
 
-/// `document`'s node table and `source`'s key in it - its index - or `None`
-/// for a node of another document, whose index names another node here.
-/// One type check reads both.
+/// `doc`'s node table and `source`'s key in it - its index - or `None` for a
+/// node of another document, whose index names another node here.
 #[inline]
 fn table_and_key(
-    document: Value,
+    doc: &DocHandle,
     source: &impl NodeHandleSource,
-) -> Result<Option<(crate::nupur::table::IntTable, u32)>, Error> {
+) -> Option<(crate::nupur::table::IntTable, u32)> {
     let (index, stamp) = source.index_and_stamp();
-    let doc = DOC_TYPE.check(document)?;
-    if doc.data().stamp() != stamp {
-        return Ok(None);
-    }
-    Ok(Some((doc.table::<0>(), index)))
+    (doc.data().stamp() == stamp).then(|| (doc.table::<0>(), index))
 }
 
-/// The one wrapper for `source` under `rb_doc`, or None the first time -
-/// and for a node of another document, which has none here.
-pub(in crate::bridge) fn cached_node(
-    rb_doc: Value,
-    source: &impl NodeHandleSource,
-) -> Result<Option<Value>, Error> {
-    match table_and_key(rb_doc, source)? {
-        Some((table, key)) => table.get(key),
-        None => Ok(None),
-    }
+/// Whether an Attr of `doc` was ever wrapped: when none was, none is frozen,
+/// and [`check_node_frozen`] of an attribute need not be asked.
+#[inline]
+pub(in crate::bridge) fn has_attr_wrapper(doc: &DocHandle) -> bool {
+    doc.data().attr_wrapped.get()
 }
 
-/// `FrozenError` when the node `source` names has a wrapper and that wrapper is
-/// frozen. A node with no wrapper yet cannot have been frozen. For an edit
-/// that reaches a node other than its receiver - an Attr's owner element,
-/// whose attribute list an Attr's `remove` or `content=` changes.
+/// `FrozenError` when the wrapper of `source`, a node of type `ty` of `doc`,
+/// is frozen. A document node's is the Ruby Document, which the table has no
+/// entry for; a node with no wrapper yet cannot have been frozen. For an edit
+/// that changes a node other than its receiver ([`Reach`]).
 pub(in crate::bridge) fn check_node_frozen(
-    rb_doc: Value,
+    doc: &DocHandle,
     source: impl NodeHandleSource,
+    ty: NodeType,
 ) -> Result<(), Error> {
-    match cached_node(rb_doc, &source)? {
-        Some(wrapper) => crate::bridge::rb::ReprValue::check_frozen(wrapper),
-        None => Ok(()),
-    }
+    let wrapper = match table_and_key(doc, &source) {
+        _ if ty == NodeType::Document => Some(doc.value()),
+        Some((table, key)) => table.get(key)?,
+        None => None,
+    };
+    wrapper.map_or(Ok(()), crate::bridge::rb::ReprValue::check_frozen)
 }
 
-/// [`check_node_frozen`] of an Attr's owner element, when the edited node is
-/// an Attr (`owner`: `None` otherwise): an Attr's edit changes its owner's
-/// attribute list, so a frozen owner refuses it as it refuses `delete`. How
-/// the owner is read is each DOM's; this is the rest, once.
-pub(in crate::bridge) fn check_attr_owner_frozen(
-    rb_doc: Value,
-    owner: Option<impl NodeHandleSource>,
+/// `FrozenError` when inserting `n` somewhere would change a frozen node
+/// besides `n`: its parent, which `n` leaves, or for a fragment, which is
+/// spliced, one of its children, each relinked. An attribute has neither, and
+/// the insertion rules refuse it. `check` is [`check_node_frozen`] of a node
+/// of `tree` and its type.
+pub(in crate::bridge) fn check_insertion_frozen<T: Tree>(
+    tree: &T,
+    n: T::Node,
+    check: impl Fn(T::Node, NodeType) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    match owner {
-        Some(owner) => check_node_frozen(rb_doc, owner),
-        None => Ok(()),
+    let check = |n| check(n, tree.node_type(n));
+    if tree.node_type(n) == NodeType::DocumentFragment {
+        return core::iter::successors(tree.first_child(n), |&c| tree.next_sibling(c))
+            .try_for_each(check);
     }
+    tree.tree_parent(n).map_or(Ok(()), check)
 }

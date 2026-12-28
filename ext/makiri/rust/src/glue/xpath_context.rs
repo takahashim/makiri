@@ -53,6 +53,8 @@ fn s_new(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
 /// `#node=` - rebind the context node, so one context can evaluate relative
 /// expressions against several nodes of its document.
 fn set_node(ruby: &Ruby, ctx: XPathCtxSelf, node: Value) -> Result<Value, Error> {
+    /* A frozen context keeps its node, as it would keep an ivar. */
+    crate::bridge::rb::ReprValue::check_frozen(ctx.value())?;
     expect_node(ruby, node)?;
     ctx.set_node(ruby, node)?;
     Ok(node)

@@ -118,12 +118,18 @@ what browsers do - rather than libxml2. Detailed, test-backed notes live in
   * `create_processing_instruction("a:b", ...)` succeeds, as DOM
     `createProcessingInstruction` does, but `#to_xml` / `#canonicalize` then raise,
     as DOM Parsing's well-formed serializer does. Nokogiri writes `<?a:b ...?>`.
-* `#freeze` on a node is ENFORCED: a frozen node's mutators raise `FrozenError`,
-  and so does passing a frozen node as the argument of an insertion, which
-  relinks it. Nokogiri reports `frozen?` but every mutator still mutates. The
-  check reaches the nodes the caller named; a fragment argument splices its
-  children, and those cannot be checked, because frozen-ness is a property of a
-  Ruby object and the arena keeps no map from a node back to its wrapper.
+* `#freeze` on a node is ENFORCED, in HTML and XML. Every mutator called on a
+  frozen node raises `FrozenError`, as does an edit called on another node that
+  would change the frozen one's children, its attributes or, for an Attr, its
+  value. Nokogiri reports `frozen?` but every mutator still mutates.
+  * When an element is frozen, `remove`, `replace` and `before` on one of its
+    children raise; when an element's `href` Attr is frozen, `el["href"] = v`
+    does.
+  * Inserting a frozen node elsewhere, which relinks it, raises too, and so
+    does inserting a fragment it is a child of.
+  * As with a frozen Array, the children can still be edited themselves, and
+    a frozen child can still be dropped by its parent's `content=` or
+    `inner_html=`.
 
 * A node's namespace URI is its identity, not something re-derived from the
   declarations around it - the WHATWG DOM model, measured against Chrome 152

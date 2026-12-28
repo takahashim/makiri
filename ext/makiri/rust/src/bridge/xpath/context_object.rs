@@ -123,7 +123,8 @@ impl XPathCtxSelf {
     }
 
     /// Rebind the context node to `rb_node`, a Makiri node of the same
-    /// document. Namespace and variable registrations are preserved.
+    /// document. Namespace and variable registrations are preserved. The
+    /// caller has refused a frozen context, as for a registration.
     pub fn set_node(&self, ruby: &Ruby, rb_node: Value) -> Result<(), Error> {
         const BUSY: &str = "cannot change the context node while the context is evaluating";
         let token = node_token_in(ruby, rb_node, self.document()).map_err(|e| match e {
@@ -135,8 +136,6 @@ impl XPathCtxSelf {
         if self.ctx.is_evaluating() {
             return Err(makiri_error(BUSY));
         }
-        /* A frozen context keeps its node, as it would keep an ivar. */
-        crate::bridge::rb::ReprValue::check_frozen(self.value())?;
         self.ctx.set_context_node(token).map_err(|_| {
             crate::bridge::ruby::internal_error("an evaluate began during XPathContext#node=")
         })

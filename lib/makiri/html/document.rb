@@ -104,7 +104,7 @@ module Makiri
       # @param text [String]
       # @return [String]
       def title=(text)
-        ensure_in_head("title", "title")&.content = text
+        set_in_head("title", "title") { |title| title.content = text }
         text
       end
 
@@ -131,23 +131,29 @@ module Makiri
       # @param value [String]
       # @return [String]
       def meta_encoding=(value)
-        ensure_in_head("meta[charset]", "meta")&.[]=("charset", value)
+        set_in_head("meta[charset]", "meta") { |meta| meta["charset"] = value }
         value
       end
 
       private
 
-      # The first node matching +css_query+, or a freshly created <+tag+>
-      # appended to <head>; nil when there is neither a match nor a head - never
-      # an element put straight under the root, which the DOM's title setter
-      # does not do either. Shared by #title= and #meta_encoding=, which then
-      # set content / attributes on it.
-      def ensure_in_head(css_query, tag)
+      # Yield the element #title= or #meta_encoding= is to set: the first one
+      # matching +css_query+, or else a new <+tag+>. The new one goes into
+      # <head> after the block has set it, so a value the block refuses leaves
+      # the document as it is. With neither a match nor a head nothing is
+      # yielded - never an element put straight under the root, which the DOM's
+      # title setter does not do either.
+      def set_in_head(css_query, tag)
+        check_frozen
         found = at_css(css_query)
-        return found if found
+        return yield(found) if found
 
         parent = head
-        parent && Element.new(tag, self).tap { |el| parent.add_child(el) }
+        return unless parent
+
+        element = Element.new(tag, self)
+        yield element
+        parent.add_child(element)
       end
     end
   end

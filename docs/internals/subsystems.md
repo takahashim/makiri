@@ -919,10 +919,10 @@ indexes: a detached node is in none). A `RawNode` is a reference INTO a
 document and becomes a handle only through `HtmlDoc::node` / `checked` (or
 `HtmlDocMut::node` inside an edit).
 
-`edit` and `with_tree` are separate on purpose. `edit` checks (frozen), so
-those errors come first, and every argument is converted BETWEEN the two,
-because a conversion can allocate, and so raise, and must not do so once
-the indexes are dropped. The XML side is the same pair, `begin_edit` and
+`edit` and `with_tree` are separate on purpose. `edit` refuses a frozen
+receiver, so that error comes first, and every argument is converted BETWEEN
+the two, because a conversion can allocate, and so raise, and must not do so
+once the indexes are dropped. The XML side is the same pair, `begin_edit` and
 `Editing::with_arena`.
 
 Both take the receiver `&mut` for the edit's life. So a read of its document
@@ -931,6 +931,56 @@ begins - one the edit's compaction or arena growth would invalidate - is a
 compile-time borrow error; a read the edit itself needs goes through it
 (`Editing::read`). Any other read still held (a copy of the receiver,
 another node's) is the write guard's to refuse, at runtime (`bridge::dom`).
+
+### Frozen nodes
+
+Two rules decide when an edit raises `FrozenError`, in HTML and XML.
+
+**A mutator called on a frozen object raises**, before it reads an argument,
+even when it would change another node or nothing at all. `doc.title = "x"`
+changes the children of the `<title>`, not of the Document, and still raises
+when the Document is frozen. An insertion raises for a frozen argument too: it
+relinks that node, as the node's own `remove` does. A factory
+(`create_element`, `import_node`) is no mutator: it makes a detached node and
+changes no other, so it works on a frozen Document.
+
+**A frozen node keeps what it holds, whichever node an edit is called on**, as
+a frozen Array does: an element its children and attributes, a Document or a
+fragment its children, an Attr its value, a Text, Comment, CDATA section or PI
+its data. `p.remove` takes `p` out of its parent's children, so it raises when
+the parent is frozen. `el["href"] = v` changes the Attr, which is the attribute
+itself and not a copy, so it raises when the Attr is frozen.
+
+The freeze is shallow. A frozen node's children are edited freely, and a
+parent may drop a frozen child (`content=`, `inner_html=`), as an element may
+drop a frozen Attr (`delete`): a detached node still holds what it did.
+(`root=` cannot drop a frozen root, because it calls `replace` on that root.)
+What follows from a node's place in the tree is not held either: its `parent`,
+and the namespace of an XML node built detached, which is decided when its
+tree joins the document, whether or not the node is frozen.
+
+In the extension, `edit` / `begin_edit` check the receiver and `insert` its
+argument; `XPathContext`'s setters check the context themselves. A mutator
+written in Ruby has the check from a mutator it always calls on itself, or else
+starts with `check_frozen` (`lib/makiri/frozen_check.rb`).
+`spec/frozen_receiver_spec.rb` calls every public method with a mutator's name
+(`content=`, `add_child`) on a frozen object, so one added later is covered.
+
+The other node an edit changes is the `Reach` its mutator names when it begins
+the edit: none, the parent, or a `<template>`'s contents. (An Attr always
+reaches its owner element.) `with_tree` and its twins check that node just
+before the change, and only there, because it takes a lookup in the node table
+where the receiver's check reads a flag. So a bad argument is reported before a
+frozen parent.
+
+Two cases are outside `Reach` and have a check of their own. An insertion
+takes its argument out of its old parent, or relinks each child of a fragment
+(`check_insertion_frozen`). A setter overwrites the value of an Attr
+(`check_attr_frozen`); it skips the lookup while no Attr of the document has
+ever been wrapped, since a node with no wrapper cannot be frozen.
+
+`spec/invariants/check_frozen_nodes.rb` holds random edits of randomly frozen
+nodes to both rules.
 
 ### All-or-nothing `inner_html=`
 

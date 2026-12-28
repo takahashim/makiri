@@ -14,6 +14,7 @@ use crate::bridge::rb::{prelude::*, Error, RHash, Ruby, Value};
 
 use crate::bridge::ruby::makiri_error;
 use crate::bridge::string::{namespace_arg, optional};
+use crate::bridge::wrapper::Reach;
 
 use crate::bridge::xml::{
     begin_edit, import_copy, insert, new_xml_node, verified_data, verified_name, verified_text,
@@ -24,6 +25,7 @@ use crate::glue::dom_names::dom_extract;
 use crate::glue::node::DOCUMENT_NOT_REMOVABLE;
 use crate::node_type::NodeType;
 use crate::xml::arena::DoctypeId;
+use crate::xml::attr_key::AttrKey;
 use crate::xml::dom_name::{self, split_loose_dom_name};
 use crate::xml::model::{ArenaKind, Document as XmlDoc};
 use crate::xml::mutate::{self, Place};
@@ -36,15 +38,14 @@ use crate::xml::qname::Split;
 /// `#remove` / `#unlink` -> self.
 pub fn remove(ruby: &crate::bridge::rb::Ruby, mut this: XmlSelf) -> Result<Value, Error> {
     let rb_self = this.value;
-    let kind = this.read()?.type_(this.id);
+    let edit = begin_edit(ruby, &mut this, Reach::Parent)?;
+    let kind = edit.read()?.type_(edit.id());
     if !dom_rules::removable(kind.map_or(NodeType::Other, NodeType::from)) {
         return Err(makiri_error(DOCUMENT_NOT_REMOVABLE));
     }
     /* An Attr leaves its element's attribute list: an attribute edit,
      * which changes no child list. */
-    let attr = kind == Some(ArenaKind::Attribute);
-    let edit = begin_edit(ruby, &mut this)?;
-    if attr {
+    if kind == Some(ArenaKind::Attribute) {
         edit.with_attributes(mutate::remove)?;
     } else {
         edit.with_arena(mutate::remove)?;
@@ -52,9 +53,10 @@ pub fn remove(ruby: &crate::bridge::rb::Ruby, mut this: XmlSelf) -> Result<Value
     Ok(rb_self)
 }
 
-/// The receiver cleared for an edit, which must be an element.
+/// The receiver cleared for an edit of its attributes, which must be an
+/// element.
 fn element_for<'a>(ruby: &Ruby, this: &'a mut XmlSelf) -> Result<Editing<'a>, Error> {
-    let edit = begin_edit(ruby, this)?;
+    let edit = begin_edit(ruby, this, Reach::Receiver)?;
     if edit.read()?.type_(edit.id()) != Some(ArenaKind::Element) {
         return Err(makiri_error(
             "cannot set an attribute on a non-element node",
@@ -77,6 +79,7 @@ fn aset_on(ruby: &Ruby, this: &mut XmlSelf, name: Value, val: Value) -> Result<V
     let (name, value) = (nv.as_bytes(), vv.as_bytes());
     /* A bad name is refused before the edit is recorded. */
     xml_mut_result(mutate::checked_attribute_name(name))?;
+    edit.check_attr_frozen(AttrKey::QName(name))?;
     xml_mut_result(edit.with_attributes(|d, n| mutate::set_attribute(d, n, name, value))?)?;
     Ok(val)
 }
@@ -99,7 +102,9 @@ pub fn set_attribute_ns(
         vv.as_bytes(),
     );
     /* A bad name is refused before the edit is recorded. */
-    xml_mut_result(mutate::checked_attribute_ns_name(ns, qname))?;
+    let (split, _) = xml_mut_result(mutate::checked_attribute_ns_name(ns, qname))?;
+    let local = split.local(qname);
+    edit.check_attr_frozen(AttrKey::Ns { ns, local })?;
     xml_mut_result(edit.with_attributes(|d, n| mutate::set_attribute_ns(d, n, ns, qname, value))?)?;
     Ok(val)
 }
@@ -121,6 +126,7 @@ pub fn set_loose_dom_attribute(
     let (name, value) = (nv.as_bytes(), vv.as_bytes());
     /* A bad name is refused before the edit is recorded. */
     xml_mut_result(mutate::checked_loose_dom_attribute_name(name))?;
+    edit.check_attr_frozen(AttrKey::QName(name))?;
     xml_mut_result(
         edit.with_attributes(|d, n| mutate::set_loose_dom_attribute(d, n, name, value))?,
     )?;
@@ -135,7 +141,7 @@ pub fn remove_attribute_ns(
     local: Value,
 ) -> Result<Value, Error> {
     let rb_self = this.value;
-    let edit = begin_edit(ruby, &mut this)?;
+    let edit = begin_edit(ruby, &mut this, Reach::Receiver)?;
     if edit.read()?.type_(edit.id()) != Some(ArenaKind::Element) {
         return Ok(rb_self);
     }
@@ -150,7 +156,7 @@ pub fn remove_attribute_ns(
 /// `element.delete(name)` / `#remove_attribute` -> self.
 pub fn delete(ruby: &Ruby, mut this: XmlSelf, name: Value) -> Result<Value, Error> {
     let rb_self = this.value;
-    let edit = begin_edit(ruby, &mut this)?;
+    let edit = begin_edit(ruby, &mut this, Reach::Receiver)?;
     if edit.read()?.type_(edit.id()) != Some(ArenaKind::Element) {
         return Ok(rb_self);
     }
@@ -166,7 +172,7 @@ pub fn set_content(ruby: &Ruby, mut this: XmlSelf, text: Value) -> Result<Value,
      * conversion: a Text, Comment, CDATA or PI node's content is its data,
      * and an Attr's its value - neither changes a child list. */
     let kind = this.read()?.type_(this.id);
-    let edit = begin_edit(ruby, &mut this)?;
+    let edit = begin_edit(ruby, &mut this, Reach::Receiver)?;
     let tv = verified_data(ruby, text, "node content")?;
     let bytes = tv.as_bytes();
     let set = |d: &mut XmlDoc, n| mutate::set_content(d, n, bytes);

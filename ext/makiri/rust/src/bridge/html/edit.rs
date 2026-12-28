@@ -9,10 +9,10 @@ use super::*;
  * structural mutation                                                *
  * ------------------------------------------------------------------ */
 
-/// The receiver cleared for an edit (not frozen, nor an Attr whose owner
-/// is), and the PROOF of it: [`edit`] is the only way to build one and
-/// [`HtmlEdit::with_tree`] (or its attribute and data twins) the only way to spend
-/// it, ONCE - they take `self`. The XML side's `Editing`, spent the same way.
+/// The receiver cleared for an edit (not frozen), and the PROOF of it:
+/// [`edit`] is the only way to build one and [`HtmlEdit::with_tree`] (or its
+/// attribute and data twins) the only way to spend it, ONCE - they take
+/// `self`. The XML side's `Editing`, spent the same way.
 ///
 /// The checks and the index drop are two steps on purpose. The checks come
 /// first, so a frozen receiver is reported before a bad argument. The drop
@@ -28,40 +28,49 @@ pub struct HtmlEdit<'a> {
     /// reads borrow. A COPY of the receiver is not covered; reads go through
     /// the receiver itself.
     this: &'a mut HtmlSelf,
+    /// What else the edit changes: not frozen either, or the edit is refused
+    /// where it is spent.
+    reach: Reach,
     /// For the report after an edit that dropped the document-order index.
     ruby: &'a Ruby,
 }
 
-/// Clear the receiver for an edit. Convert every argument after this and
-/// before [`HtmlEdit::with_tree`].
-pub fn edit<'a>(ruby: &'a Ruby, this: &'a mut HtmlSelf) -> Result<HtmlEdit<'a>, Error> {
+/// Clear the receiver for an edit that changes what `reach` says besides it.
+/// Convert every argument after this and before [`HtmlEdit::with_tree`].
+pub fn edit<'a>(
+    ruby: &'a Ruby,
+    this: &'a mut HtmlSelf,
+    reach: Reach,
+) -> Result<HtmlEdit<'a>, Error> {
     this.value.check_frozen()?;
-    check_attr_owner_frozen(this)?;
     /* Before any argument is converted: see `account_growth`. */
     crate::bridge::wrapper::account_growth_of(ruby, &this.document);
-    Ok(HtmlEdit { this, ruby })
+    Ok(HtmlEdit { this, reach, ruby })
 }
 
-/// An Attr receiver's edit changes its OWNER's attribute list, so a frozen
-/// owner refuses it as it refuses `delete` - checked with the receiver's own
-/// frozen flag, before and after the arguments are converted.
+/// `FrozenError` when the node an edit of `reach` changes besides `this` is
+/// frozen. Asked once, where the edit is made, since it is a lookup in the node
+/// table where the receiver's own check reads a flag.
 #[cfg_attr(
     dylint_lib = "makiri_lints",
     allow(
         raw_node_crossing,
-        reason = "an Attr's owner, as the wrapper cache's identity key; it does not escape"
+        reason = "the other node an edit changes, as the node table's key; it does not escape"
     )
 )]
-fn check_attr_owner_frozen(this: &HtmlSelf) -> Result<(), Error> {
-    let owner = {
+fn check_reach_frozen(this: &HtmlSelf, reach: Reach) -> Result<(), Error> {
+    let other = {
         let view = this.read()?;
         let node = view.node();
-        match (node.node_type(), node.parent()) {
-            (NodeType::Attribute, Some(owner)) => Some(RawNode::from(owner)),
-            _ => None,
+        match (node.node_type(), reach) {
+            /* An Attr's `parent()` is its owner element. */
+            (NodeType::Attribute, _) | (_, Reach::Parent) => node.parent(),
+            (_, Reach::Contents) => node.template_content(),
+            (_, Reach::Receiver) => None,
         }
+        .map(|n| (RawNode::from(n), n.node_type()))
     };
-    crate::bridge::wrapper::check_attr_owner_frozen(this.document(), owner)
+    other.map_or(Ok(()), |(n, ty)| check_node_frozen(&this.document, n, ty))
 }
 
 impl<'a> HtmlEdit<'a> {
@@ -71,15 +80,47 @@ impl<'a> HtmlEdit<'a> {
         Ok(self.this.read()?.node().node_type())
     }
 
+    /// `FrozenError` when the attribute `find` picks has a frozen Attr: the
+    /// one a setter is about to give a new value, by the setter's own lookup.
+    /// The Attr is the attribute itself, so the value would be the frozen
+    /// node's. Taking the attribute off the element leaves its Attr as it is,
+    /// so a removal does not ask. Asked once the names are checked, before the
+    /// edit is recorded.
+    #[cfg_attr(
+        dylint_lib = "makiri_lints",
+        allow(
+            raw_node_crossing,
+            reason = "the attribute to be set, as the node table's key; it does not escape"
+        )
+    )]
+    pub fn check_attr_frozen(
+        &self,
+        find: impl for<'d> FnOnce(HtmlElement<'d>) -> Option<HtmlAttr<'d>>,
+    ) -> Result<(), Error> {
+        if !has_attr_wrapper(&self.this.document) {
+            return Ok(());
+        }
+        let attr = {
+            let view = self.this.read()?;
+            let found = view.node().element().and_then(find);
+            found.map(|a| RawNode::from(a.node()))
+        };
+        attr.map_or(Ok(()), |a| {
+            check_node_frozen(&self.this.document, a, NodeType::Attribute)
+        })
+    }
+
     /// Lend the document for the change, with the receiver's node, and drop
     /// its indexes first. From here to the end of `f` nothing may run Ruby -
     /// every argument is already converted - so nothing can rebuild them, and
     /// nothing can read the document while `f` holds it.
     ///
-    /// Both guards are checked again, as they were when an argument's `#to_s`
-    /// ran between `edit` and here and could freeze the receiver; `edit`
-    /// checks first so a frozen receiver is reported ahead of a bad argument. It takes the token, so a caller cannot reach for the
-    /// document a second time after running Ruby.
+    /// The receiver is checked again, as it was when an argument's `#to_s`
+    /// ran between `edit` and here and could freeze it; `edit` checks first
+    /// so a frozen receiver is reported ahead of a bad argument. What else
+    /// the edit changes ([`Reach`]) is checked here alone. It takes the token,
+    /// so a caller cannot reach for the document a second time after running
+    /// Ruby.
     ///
     /// It counts as a change to a child list ([`record_edit_in`]); an
     /// attribute edit takes [`HtmlEdit::with_attributes`] instead, and a
@@ -118,7 +159,7 @@ impl<'a> HtmlEdit<'a> {
         f: impl FnOnce(&mut HtmlDocMut<'_>, RawNode) -> R,
     ) -> Result<R, Error> {
         self.this.value.check_frozen()?;
-        check_attr_owner_frozen(self.this)?;
+        check_reach_frozen(self.this, self.reach)?;
         record_edit_in(&self.this.document, kind);
         /* The receiver is not frozen - checked just now - and the guard refuses any other
          * read still held. `f` runs no Ruby (this method's contract with its

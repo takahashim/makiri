@@ -21,13 +21,15 @@ module Makiri
 
       # Set (or replace) the document's root element: with an existing root it
       # replaces that root, otherwise it appends one (subject to the single-root
-      # rule). Pure composition over {Node#replace} / {Node#add_child};
-      # Nokogiri-compatible. XML only - an HTML5 document has a fixed
-      # html/head/body structure, so a free-form root is not meaningful there.
+      # rule). Pure composition over {Node#replace} / {Node#add_child}, so a
+      # frozen root refuses to be replaced; Nokogiri-compatible. XML only - an
+      # HTML5 document has a fixed html/head/body structure, so a free-form root
+      # is not meaningful there.
       #
       # @param node [Makiri::XML::Element]
       # @return [Makiri::XML::Element] the node
       def root=(node)
+        check_frozen
         r = root
         r ? r.replace(node) : add_child(node)
       end

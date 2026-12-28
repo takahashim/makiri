@@ -126,8 +126,7 @@ pub fn set_attribute(
     /* No attribute has this QName, but one may have its key under another
      * prefix for the same URI (p:a beside q:a, both bound to one URI). A
      * pending one has no key yet: the insertion that decides it checks. */
-    let local = &name[sp.local_off as usize..];
-    if !r.pending && r.ns.len != 0 && key_taken(doc, el, doc.span(r.ns), local, None) {
+    if !r.pending && r.ns.len != 0 && key_taken(doc, el, doc.span(r.ns), sp.local(name), None) {
         return Err(MutError::DuplicateAttr);
     }
     build_attr(doc, el, name, &sp, val, r, tail)
@@ -244,7 +243,7 @@ pub fn set_attribute_ns(
         return Err(MutError::Type);
     }
     let (sp, loose) = checked_attribute_ns_name(ns, name)?;
-    let local = &name[sp.local_off as usize..];
+    let local = sp.local(name);
     let tail = match find_attr(doc, el, AttrKey::Ns { ns, local }) {
         AttrSlot::Found { attr, .. } => {
             /* Whether it binds is read from its OWN name and the new value

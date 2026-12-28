@@ -26,6 +26,7 @@ use crate::bridge::html::{
 use crate::bridge::string::{
     namespace_arg, optional, ruby_verified_data, ruby_verified_name, ruby_verified_text, HtmlSource,
 };
+use crate::bridge::wrapper::Reach;
 use crate::dom_rules::{self, TextContent};
 use crate::glue::dom_names::dom_extract as extract;
 use crate::glue::node::DOCUMENT_NOT_REMOVABLE;
@@ -61,8 +62,12 @@ const NOT_AN_ELEMENT: &str = "cannot set an attribute on a non-element node";
 /// before any argument is converted, so a non-element answers without reading
 /// one. `None` for any other node: each caller says what that means (a
 /// refusal, or nothing to do).
-fn element_edit<'a>(ruby: &'a Ruby, this: &'a mut HtmlSelf) -> Result<Option<HtmlEdit<'a>>, Error> {
-    let edit = edit(ruby, this)?;
+fn element_edit<'a>(
+    ruby: &'a Ruby,
+    this: &'a mut HtmlSelf,
+    reach: Reach,
+) -> Result<Option<HtmlEdit<'a>>, Error> {
+    let edit = edit(ruby, this, reach)?;
     Ok((edit.node_type()? == NodeType::Element).then_some(edit))
 }
 
@@ -116,13 +121,14 @@ pub fn replace(ruby: &Ruby, mut this: HtmlSelf, rb_other: Value) -> Result<Value
 
 /// `node.remove` / `node.unlink` -> node.
 pub fn remove(ruby: &Ruby, mut this: HtmlSelf) -> Result<Value, Error> {
-    if !dom_rules::removable(this.read()?.node().node_type()) {
+    let edit = edit(ruby, &mut this, Reach::Parent)?;
+    let kind = edit.node_type()?;
+    if !dom_rules::removable(kind) {
         return Err(makiri_error(DOCUMENT_NOT_REMOVABLE));
     }
-    let edit = edit(ruby, &mut this)?;
     /* An Attr leaves its element's attribute list: an attribute edit,
      * which changes no child list - as the XML side's `remove` is. */
-    if edit.node_type()? == NodeType::Attribute {
+    if kind == NodeType::Attribute {
         edit.with_attributes(|d, attr| d.remove_from_owner(attr))?;
         return Ok(this.value);
     }
@@ -145,12 +151,13 @@ pub fn aset(
     rb_name: Value,
     rb_value: Value,
 ) -> Result<Value, Error> {
-    let Some(edit) = element_edit(ruby, &mut this)? else {
+    let Some(edit) = element_edit(ruby, &mut this, Reach::Receiver)? else {
         return Err(makiri_error(NOT_AN_ELEMENT));
     };
     let nv = ruby_verified_name(ruby, rb_name, "attribute name")?;
     let vv = ruby_verified_data(ruby, rb_value, "attribute value")?;
     let name = check_dom_name(&nv, dom_name::Name::attribute, "attribute")?;
+    edit.check_attr_frozen(|e| e.attr_by_name(name.as_bytes()))?;
     with_element(edit, |d, el| d.set_attribute(el, name, vv.as_bytes()))?
         .map_err(|_| makiri_error("failed to set attribute"))?;
     Ok(rb_value)
@@ -164,7 +171,7 @@ pub fn set_attribute_ns(
     rb_qname: Value,
     rb_value: Value,
 ) -> Result<Value, Error> {
-    let Some(edit) = element_edit(ruby, &mut this)? else {
+    let Some(edit) = element_edit(ruby, &mut this, Reach::Receiver)? else {
         return Err(makiri_error(NOT_AN_ELEMENT));
     };
     let qv = ruby_verified_name(ruby, rb_qname, "attribute qualified name")?;
@@ -180,6 +187,7 @@ pub fn set_attribute_ns(
         "HTML attribute",
     )?;
     let ns = nv.as_ref().map(|n| n.as_bytes());
+    edit.check_attr_frozen(|e| e.attr_by_ns(ns, qname.local.as_bytes()))?;
     with_element(edit, |d, el| {
         d.set_attribute_ns(el, ns, qname, vv.as_bytes())
     })?
@@ -194,7 +202,7 @@ pub fn remove_attribute_ns(
     rb_ns: Value,
     rb_local: Value,
 ) -> Result<Value, Error> {
-    let Some(edit) = element_edit(ruby, &mut this)? else {
+    let Some(edit) = element_edit(ruby, &mut this, Reach::Receiver)? else {
         return Ok(ruby.qnil().as_value());
     };
     let lv = ruby_verified_text(ruby, rb_local, "attribute local name")?;
@@ -206,7 +214,7 @@ pub fn remove_attribute_ns(
 
 /// `node.content = text` -> text.
 pub fn set_content(ruby: &Ruby, mut this: HtmlSelf, rb_text: Value) -> Result<Value, Error> {
-    let edit = edit(ruby, &mut this)?;
+    let edit = edit(ruby, &mut this, Reach::Receiver)?;
     let tv = ruby_verified_data(ruby, rb_text, "node content")?;
     /* An Attr's content is its value, an attribute edit; a Text, Comment,
      * CDATA or PI node's is its data. Neither changes a child list. A
@@ -225,7 +233,7 @@ pub fn set_content(ruby: &Ruby, mut this: HtmlSelf, rb_text: Value) -> Result<Va
 /// `element.delete(name)` -> self.
 pub fn delete(ruby: &Ruby, mut this: HtmlSelf, rb_name: Value) -> Result<Value, Error> {
     let rb_self = this.value;
-    let Some(edit) = element_edit(ruby, &mut this)? else {
+    let Some(edit) = element_edit(ruby, &mut this, Reach::Receiver)? else {
         return Ok(rb_self);
     };
     let nv = ruby_verified_text(ruby, rb_name, "attribute name")?;
@@ -238,7 +246,7 @@ pub fn delete(ruby: &Ruby, mut this: HtmlSelf, rb_name: Value) -> Result<Value, 
 /// All or nothing: the new content is parsed and imported into a detached
 /// fragment first, and only then are the old children swapped for it.
 pub fn set_inner_html(ruby: &Ruby, mut this: HtmlSelf, rb_html: Value) -> Result<Value, Error> {
-    let Some(edit) = element_edit(ruby, &mut this)? else {
+    let Some(edit) = element_edit(ruby, &mut this, Reach::Contents)? else {
         return Err(makiri_error("inner_html= requires an element"));
     };
     /* A String only, transcoded before the edit - nothing inside it may
@@ -271,7 +279,7 @@ pub fn set_inner_html(ruby: &Ruby, mut this: HtmlSelf, rb_html: Value) -> Result
 /// receiver left a parent read earlier stale, and the new content went
 /// nowhere.)
 pub fn set_outer_html(ruby: &Ruby, mut this: HtmlSelf, rb_html: Value) -> Result<Value, Error> {
-    let edit = edit(ruby, &mut this)?;
+    let edit = edit(ruby, &mut this, Reach::Parent)?;
     /* A String only, transcoded before the edit - nothing inside it may
      * run Ruby. */
     let src = HtmlSource::from_ruby(ruby, string_arg(rb_html)?)?;

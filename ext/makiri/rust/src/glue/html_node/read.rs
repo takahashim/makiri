@@ -454,13 +454,7 @@ fn ns_args(
 /// `view`.
 fn attr_by_ns<'v>(view: &'v HtmlView<'_>, (lv, nv): &NsArgs) -> Option<HtmlAttr<'v>> {
     let el = view.node().element()?;
-    /* Looked up, not interned: a namespace the document never interned is
-     * one no attribute here carries. */
-    let want_ns = match nv.as_ref() {
-        Some(uri) => Some(el.node().owner_document().lookup_ns(uri.as_bytes())?),
-        None => None,
-    };
-    el.attr_by_ns(want_ns, lv.as_bytes())
+    el.attr_by_ns(nv.as_ref().map(|uri| uri.as_bytes()), lv.as_bytes())
 }
 
 /// `#attribute_value_ns(ns, local)` (DOM `getAttributeNS`): the value of the

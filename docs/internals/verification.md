@@ -219,8 +219,9 @@ build in place; `rake clean compile` goes back to release.
   `rakelib/fuzz.rake`).
 - `rake invariants` runs randomized property checks (`spec/invariants/`):
   namespaces, copies (clone/import/adopt/fragment), tree shape, index
-  staleness, serialization, the text-input contract. `INVARIANT_COUNT` tunes
-  the sweep; `invariants:sanitize` runs them under ASan.
+  staleness, frozen nodes, serialization, the text-input contract.
+  `INVARIANT_COUNT` tunes the sweep; `invariants:sanitize` runs them under
+  ASan.
 
 ### Fuzzer files
 
