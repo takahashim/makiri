@@ -99,7 +99,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      VERUS_VERSION: "0.2026.10.04.426d8b0"
+      VERUS_VERSION: "0.2026.11.02.8bf68ee"
     steps:
       - name: Checkout
         uses: actions/checkout@v6

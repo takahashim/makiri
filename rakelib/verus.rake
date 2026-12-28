@@ -10,7 +10,7 @@
 # and the rest of the body must be the source's, token for token - so a
 # change to `grow_capacity` fails here until the proof is redone. VERUS names
 # the binary (else `verus` on PATH); CI: verify.yml, at VERUS_VERSION.
-VERUS_VERSION = "0.2026.10.04.426d8b0"
+VERUS_VERSION = "0.2026.11.02.8bf68ee"
 VERUS_COPIES = [
   *%w[capacity_for probe lookup PtrTable::with_keys PtrTable::insert PtrTable::get
       PtrMap::clear PtrMap::get PtrMap::insert PtrMap::set PtrMap::grow].map do |name|
