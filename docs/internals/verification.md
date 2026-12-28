@@ -18,8 +18,9 @@ bundle exec rake lint              # cargo clippy -D warnings everywhere + fmt
 bundle exec rake unsafe:boundaries # each file's unsafe count, the forbid files, static mut
 bundle exec rake unsafe:fix        # rewrite the recorded unsafe counts and forbid list
 bundle exec rake dylint            # the crate's own lints, then their self-test
-bundle exec rake clean             # wipe the build dir
-bundle exec rake clean:lexbor      # wipe vendor/lexbor/{build,dist}
+bundle exec rake clean             # wipe the build dir + every cargo workspace's target/
+bundle exec rake clobber           # clean + vendor/lexbor/{build,dist}, pkg/, the extension, tmp/
+bundle exec rake clean:lexbor      # wipe vendor/lexbor/{build,dist} only
 bundle exec ruby -Ilib -r makiri -e 'p Makiri::VERSION'   # smoke load
 
 bundle exec rake deny              # cargo-deny over the extension's dependencies
@@ -57,8 +58,20 @@ gems are published per platform, so most users never compile.
 - `rake lexbor` builds the reference Lexbor through `script/build_lexbor.rb`
   (cmake). `lint`, `rust:test`, `conformance:parser` and the diff fuzzers need
   it and depend on it.
-- `rake clean` wipes the build dir; the next compile regenerates the Makefile.
-- `rake clean:lexbor` wipes `vendor/lexbor/{build,dist}`, so the next
+- `rake clean` wipes the build dir (the next compile regenerates the
+  Makefile) and every cargo workspace's `target/`: the extension workspace's
+  (`ext/makiri/rust/target`, which also holds `no_unwind`'s build),
+  `reference/`, `fuzz/` and `lints/` - the three workspaces of their own it
+  excludes. No per-directory `cargo clean` is needed; the dirs are
+  removed directly, so no cargo has to run (none of them is redirected by
+  config). The fuzz corpus and crash artifacts stay: gathered inputs, not
+  build output.
+- `rake clobber` is `clean` plus the rest of the generated files: the
+  vendored Lexbor build/install (`vendor/lexbor/{build,dist}` - kept out of
+  `clean`, since it is slow to rebuild and `rake clean compile` is the fast
+  path back from a sanitizer/debug build), `pkg/`, the built extension and
+  the whole of `tmp/`.
+- `rake clean:lexbor` wipes only `vendor/lexbor/{build,dist}`, so the next
   `rake lexbor` is a full Lexbor rebuild.
 
 ## Tests

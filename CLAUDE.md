@@ -221,7 +221,8 @@ bundle exec rake miri              # falloc under Miri
 bundle exec rake verus             # Verus proofs (verus/), `verus:sync` checks the copies
 bundle exec rake rust:exhaustive   # tests that run every input (decode1 vs from_utf8), release
 bundle exec rake bench             # perf vs Nokogiri (runs outside bundle)
-bundle exec rake clean             # wipe the build dir
+bundle exec rake clean             # wipe the build dir + every cargo workspace's target/
+bundle exec rake clobber           # clean + the Lexbor build, pkg/, the built extension, tmp/
 bundle exec ruby -Ilib -r makiri -e 'p Makiri::VERSION'   # smoke load
 ```
 
