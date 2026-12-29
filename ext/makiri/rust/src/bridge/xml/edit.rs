@@ -133,6 +133,9 @@ pub struct Editing<'a> {
     /// through the receiver itself.
     pub(super) document: &'a DocHandle,
     id: NodeId,
+    /// What else the edit changes: not frozen either, or the edit is refused
+    /// where it is spent.
+    reach: Reach,
 }
 
 impl Editing<'_> {
@@ -152,12 +155,26 @@ impl Editing<'_> {
         self.document.value()
     }
 
+    /// `FrozenError` when the attribute `key` names has a frozen Attr: the
+    /// one a setter is about to give a new value, by the setter's own key. The
+    /// HTML twin, `HtmlEdit::check_attr_frozen`, says why, and when to ask.
+    pub fn check_attr_frozen(&self, key: AttrKey<'_>) -> Result<(), Error> {
+        if !has_attr_wrapper(self.document) {
+            return Ok(());
+        }
+        let attr = key.find_in(&*self.read()?, self.id);
+        attr.map_or(Ok(()), |a| {
+            check_node_frozen(self.document, a, NodeType::Attribute)
+        })
+    }
+
     /// Lend the arena for the change. `f` runs no Ruby (see [`new_xml_node`]),
     /// so every argument is converted BEFORE this. The frozen check is in
     /// `begin_edit`, ahead of that conversion, so a frozen receiver is reported
     /// before a bad argument, and again here. (The second check dates from
     /// when a conversion ran the argument's `#to_s`, which could freeze the
-    /// receiver; no conversion runs Ruby code now.)
+    /// receiver; no conversion runs Ruby code now.) What else the edit changes
+    /// ([`Reach`]) is checked here alone.
     ///
     /// It is also where the name index is dropped, just before `f` changes what
     /// it indexes, so nothing between `begin_edit` and here - a conversion's
@@ -214,7 +231,7 @@ impl Editing<'_> {
     ) -> Result<R, Error> {
         let id = self.id;
         self.receiver.check_frozen()?;
-        check_attr_owner_frozen(self.document, id)?;
+        check_reach_frozen(self.document, id, self.reach)?;
         /* Recorded once both refusals are past and BEFORE the change, with no
          * Ruby run in between (`record_edit_in`): an edit that then fails, or a
          * panic in it, still invalidates what it may have changed. */
@@ -228,25 +245,28 @@ impl Editing<'_> {
     }
 }
 
-/// An Attr receiver's edit changes its OWNER's attribute list, so a frozen
-/// owner refuses it as it refuses `delete` - checked with the receiver's own
-/// frozen flag, before and after the arguments are converted.
-fn check_attr_owner_frozen(document: &DocHandle, id: NodeId) -> Result<(), Error> {
-    let owner = {
-        let doc = xml_read(document)?;
-        match (doc.type_(id), doc.parent(id)) {
-            (Some(ArenaKind::Attribute), Some(owner)) => Some(owner),
-            _ => None,
-        }
+/// `FrozenError` when the node an edit of `reach` changes besides `id` is
+/// frozen. Asked once, where the edit is made, as the HTML side's is.
+fn check_reach_frozen(document: &DocHandle, id: NodeId, reach: Reach) -> Result<(), Error> {
+    let doc = xml_read(document)?;
+    let other = match (doc.type_(id), reach) {
+        /* An Attr's `parent` is its owner element. */
+        (Some(ArenaKind::Attribute), _) | (_, Reach::Parent) => doc.parent(id),
+        (_, Reach::Receiver | Reach::Contents) => None,
     };
-    crate::bridge::wrapper::check_attr_owner_frozen(document.value(), owner)
+    other.map_or(Ok(()), |n| {
+        check_node_frozen(document, n, Tree::node_type(&*doc, n))
+    })
 }
 
-/// The receiver cleared for an edit - not frozen, nor an Attr whose owner is.
-/// The name index is dropped later, by [`Editing::with_arena`].
-pub fn begin_edit<'a>(ruby: &Ruby, this: &'a mut XmlSelf) -> Result<Editing<'a>, Error> {
+/// The receiver cleared for an edit that changes what `reach` says besides
+/// it. The name index is dropped later, by [`Editing::with_arena`].
+pub fn begin_edit<'a>(
+    ruby: &Ruby,
+    this: &'a mut XmlSelf,
+    reach: Reach,
+) -> Result<Editing<'a>, Error> {
     this.value.check_frozen()?;
-    check_attr_owner_frozen(&this.document, this.id)?;
     /* Before any argument is converted: see `account_growth`. */
     crate::bridge::wrapper::account_growth_of(ruby, &this.document);
     /* The `&mut` is given up for a shared borrow of the same life, so the
@@ -256,5 +276,6 @@ pub fn begin_edit<'a>(ruby: &Ruby, this: &'a mut XmlSelf) -> Result<Editing<'a>,
         receiver: this.value,
         document: &this.document,
         id: this.id,
+        reach,
     })
 }

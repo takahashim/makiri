@@ -30,6 +30,7 @@ use crate::bridge::string::{ruby_verified_text, RubyText};
 use crate::bridge::wrapper::*;
 use crate::bridge::wrapper::{new_xml_document, node_repr, DocHandle, NodeRepr};
 use crate::child_index::{ChildList, Children};
+use crate::dom_rules::Tree;
 use crate::html_dom::cross_import::cross_html_to_xml;
 use crate::init::{CLASS_NODE, CLASS_XML_DOCUMENT, EXC_XML_LIMIT_EXCEEDED, EXC_XML_SYNTAX_ERROR};
 use crate::init::{
@@ -37,9 +38,12 @@ use crate::init::{
     CLASS_XML_DOCUMENT_TYPE, CLASS_XML_ELEMENT, CLASS_XML_NODE, CLASS_XML_PROCESSING_INSTRUCTION,
     CLASS_XML_TEXT,
 };
+use crate::node_type::NodeType;
 use crate::xml::attr_key::AttrKey;
 use crate::xml::model::{ArenaKind, Document as XmlDoc, MutError, NodeId, ParseError, ParseLimits};
-use crate::xml::mutate::{clone_node, copy_node_from, import_subtree, remove as remove_node};
+use crate::xml::mutate::{
+    clone_node, copy_node_from, import_subtree, remove as remove_node, Place,
+};
 use crate::xml::qname::NsDeclError;
 use crate::xml::tree;
 use decode::xml_decode_input;

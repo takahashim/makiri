@@ -366,15 +366,7 @@ impl<'d> HtmlDocMut<'d> {
         let Some(e) = self.read().node(el).element() else {
             return Ok(());
         };
-        let local = qname.local.as_bytes();
-        let existing = match ns {
-            Some(uri) => self
-                .read()
-                .lookup_ns(uri)
-                .and_then(|id| e.attr_by_ns(Some(id), local)),
-            None => e.attr_by_ns(None, local),
-        };
-        if let Some(at) = existing {
+        if let Some(at) = e.attr_by_ns(ns, qname.local.as_bytes()) {
             let at = at.node().id();
             return self.d.set_data(at, value);
         }
@@ -417,23 +409,13 @@ impl<'d> HtmlDocMut<'d> {
     }
 
     /// DOM `removeAttributeNS(ns, local)` on the element `el` (`ns`: `None`
-    /// for no namespace); whether there was one. The namespace is looked up,
-    /// not interned: one the document never interned is one no attribute
-    /// here carries, so there is nothing to remove - and a lookup can neither
-    /// fail nor grow the table.
+    /// for no namespace); whether there was one.
     pub fn remove_attribute_ns(&mut self, el: RawNode, ns: Option<&[u8]>, local: &[u8]) -> bool {
-        let want_ns = match ns {
-            Some(uri) => match self.read().lookup_ns(uri) {
-                Some(id) => Some(id),
-                None => return false,
-            },
-            None => None,
-        };
         let found = self
             .read()
             .node(el)
             .element()
-            .and_then(|e| e.attr_by_ns(want_ns, local))
+            .and_then(|e| e.attr_by_ns(ns, local))
             .map(|a| a.node().id());
         match found {
             Some(a) => {

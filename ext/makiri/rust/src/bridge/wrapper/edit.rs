@@ -25,6 +25,29 @@ pub enum EditKind {
     CharacterData,
 }
 
+/// The node an edit changes besides its receiver: the edit is refused when
+/// that one is frozen, as it is for a frozen receiver. A frozen node keeps
+/// what it holds - its children, its attributes, an Attr its value - as a
+/// frozen Array keeps its elements, whichever node the edit is asked of:
+/// `p.remove` takes `p` out of its parent's children. What a child holds is
+/// its own, so the child of a frozen node is edited freely.
+///
+/// Each mutator names its reach where it begins the edit (`HtmlEdit`,
+/// `Editing`), so none can leave the check out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reach {
+    /// None: the receiver's own children, attributes or data. An Attr's value
+    /// is in its owner element's attributes, so an Attr reaches the owner
+    /// by any edit.
+    Receiver,
+    /// Its parent, whose children the receiver is taken from or given a
+    /// sibling in.
+    Parent,
+    /// A `<template>`'s contents fragment, whose children `inner_html=`
+    /// replaces instead of the element's own. XML has none.
+    Contents,
+}
+
 /// Record an edit of `kind` to a node `rb_doc` owns: the one way a version
 /// moves. Called where an edit is handed its mutable node (`HtmlEdit`,
 /// `Editing`) and for the source document of an adoption, so no mutator can

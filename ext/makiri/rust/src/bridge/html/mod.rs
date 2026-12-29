@@ -14,7 +14,8 @@ use crate::bridge::rb::{Error, ReprValue, Value};
 use crate::bridge::ruby::makiri_error;
 
 use crate::html_dom::html::{
-    ForeignNode, HtmlNode, HtmlNodeKey, HtmlTree, Insertion, NodeType, Place, RawNode,
+    ForeignNode, HtmlAttr, HtmlElement, HtmlNode, HtmlNodeKey, HtmlTree, Insertion, NodeType,
+    Place, RawNode,
 };
 use crate::init::{
     CLASS_DOCUMENT, CLASS_HTML_ATTR, CLASS_HTML_CDATA_SECTION, CLASS_HTML_COMMENT,

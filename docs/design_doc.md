@@ -521,11 +521,12 @@ compares against only through the reference's `lexbor-reference` /
 ### 6.3 Property and differential tests (`spec/invariants/`, `spec/differential/`)
 
 Randomized inputs check invariants: namespaces, tree shape, index
-staleness, serialization and the text-input contract. Answers an earlier
-implementation gave are also fixed as a baseline and compared against the
-current build. The baseline is never regenerated, and a disagreement is a
-finding to investigate. An intended change rewrites the baseline in the same
-commit as the behaviour change, so it is reviewed as a difference.
+staleness, the contents of frozen nodes, serialization and the text-input
+contract. Answers an earlier implementation gave are also fixed as a baseline
+and compared against the current build. The baseline is never regenerated, and
+a disagreement is a finding to investigate. An intended change rewrites the
+baseline in the same commit as the behaviour change, so it is reviewed as a
+difference.
 
 ### 6.4 Conformance and differences from the reference
 
@@ -663,6 +664,19 @@ These can change if circumstances do.
   by the object (`equal?`, instance variables, singleton methods, `freeze`)
   was silently lost. NodeSet and Node comparisons still use the node's
   identity.
+* A node's `freeze` is shallow, as an Array's is. It protects only what the
+  node itself holds (an element's children and attributes, the children of a
+  Document or a fragment, an Attr's value, the data of a Text or the like),
+  so the children of a frozen node can still be edited. But unlike an
+  Array's elements, a node is linked to its parent, and an Attr is its
+  element's attribute itself. If only the receiver of an edit were checked,
+  a child's `remove` would take that child from its frozen parent, and an
+  element's `[]=` would change the value of a frozen Attr. So every node
+  whose contents an edit changes is checked, and the edit raises
+  `FrozenError` if one of them is frozen. A parent's `content=` can still
+  drop a frozen child, whose contents do not change. An edit called on a
+  frozen object raises even if only another node's contents change:
+  `doc.title = "x"` writes into the `<title>`, and raises if `doc` is frozen.
 * XPath evaluation does not release the GVL. It once did, running XPath in
   parallel across threads (scaling about 3.3x). But the walk with the GVL
   released raced with mutation of a shared document and with concurrent

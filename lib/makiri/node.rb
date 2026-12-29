@@ -11,8 +11,11 @@ module Makiri
     # Enumerable over its child nodes, like Nokogiri.
     include Enumerable
 
-    # #clone is a deep #dup that honours +freeze:+. A frozen node is genuinely
-    # immutable - its mutators raise +FrozenError+.
+    # #clone is a deep #dup that honours +freeze:+. Every mutator called on a
+    # frozen node raises +FrozenError+, and so does an edit called on another
+    # node, such as a child's #remove, that would change the frozen one's
+    # children, its attributes or, for an Attr, its value. As with an Array,
+    # the children can still be edited themselves.
     include CloneViaDup
 
     # #path, an XPath that finds this node again.

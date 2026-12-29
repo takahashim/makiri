@@ -47,6 +47,11 @@ impl Split {
         }
     }
 
+    /// The local part of `qname`, the name this split was made from.
+    pub fn local<'a>(&self, qname: &'a [u8]) -> &'a [u8] {
+        &qname[self.local_off as usize..]
+    }
+
     /// The length of the qualified name this split describes.
     pub const fn qname_len(&self) -> usize {
         self.local_off as usize + self.local_len as usize

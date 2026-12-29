@@ -75,13 +75,12 @@ impl Adoption<'_> {
 /// checked and the namespaces resolved by the placing, and - only once that
 /// has succeeded - the adopted original taken out of its own document
 /// ([`Adoption::finish`]), which nothing outside this module can call.
-pub fn insert(
-    ruby: &Ruby,
-    mut this: XmlSelf,
-    arg: Value,
-    at: crate::xml::mutate::Place,
-) -> Result<Value, Error> {
-    let edit = begin_edit(ruby, &mut this)?;
+pub fn insert(ruby: &Ruby, mut this: XmlSelf, arg: Value, at: Place) -> Result<Value, Error> {
+    let reach = match at {
+        Place::Child => Reach::Receiver,
+        Place::Before | Place::After | Place::Replace => Reach::Parent,
+    };
+    let edit = begin_edit(ruby, &mut this, reach)?;
     let target = edit.document;
     let target_doc = target.value();
     let (src, src_document) = incoming_ref(ruby, arg)?;
@@ -159,17 +158,12 @@ fn incoming_ref(ruby: &Ruby, arg: Value) -> Result<(NodeId, Value), Error> {
      * adoption takes it out of its own document - so a frozen argument is a
      * frozen node being modified, which the receiver check alone let through:
      * `a.remove` raised and `b.add_child(a)` did not, for the same effect on `a`.
-     *
-     * A fragment argument splices its children, relinking each, so each is
-     * held to the same rule; a child with no wrapper cannot have been frozen,
-     * so only the node table is asked (`check_node_frozen`). */
+     * What else its move changes is held to the same rule. */
     arg.check_frozen()?;
     let handle = doc_known(document)?;
-    let doc = xml_read(&handle)?;
-    if doc.type_(id) == Some(ArenaKind::DocumentFragment) {
-        core::iter::successors(doc.first_child(id), |&c| doc.next(c))
-            .try_for_each(|c| crate::bridge::wrapper::check_node_frozen(document, c))?;
-    }
+    check_insertion_frozen(&*xml_read(&handle)?, id, |n, ty| {
+        check_node_frozen(&handle, n, ty)
+    })?;
     Ok((id, document))
 }
 

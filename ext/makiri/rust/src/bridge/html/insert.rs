@@ -46,26 +46,19 @@ impl Adoption<'_> {
     }
 }
 
-/// `FrozenError` when the node `key` names is a fragment and one of its
-/// children is frozen: an insertion splices a fragment's children, relinking
-/// each. A child with no wrapper cannot have been frozen, so only the node
-/// table is asked ([`check_node_frozen`]), and an insertion of anything but
-/// a fragment asks nothing.
+/// [`check_insertion_frozen`] of `n`, a node of `doc`.
 #[cfg_attr(
     dylint_lib = "makiri_lints",
     allow(
         raw_node_crossing,
-        reason = "a fragment child, as the node table's key; it does not escape"
+        reason = "a node beside the argument, as the node table's key; it does not escape"
     )
 )]
-fn check_fragment_children_frozen(rb_doc: Value, key: HtmlNodeKey) -> Result<(), Error> {
-    with_html_node(rb_doc, key, |n| {
-        if n.node_type() != NodeType::DocumentFragment {
-            return Ok(());
-        }
-        core::iter::successors(n.first_child(), |c| c.next())
-            .try_for_each(|c| check_node_frozen(rb_doc, RawNode::from(c)))
-    })?
+fn check_incoming_frozen(doc: &DocHandle, n: RawNode) -> Result<(), Error> {
+    let read = html_read(doc)?;
+    check_insertion_frozen(&HtmlTree::new(), read.node(n), |n, ty| {
+        check_node_frozen(doc, RawNode::from(n), ty)
+    })
 }
 
 /// `node.add_child(other)` and its siblings: put `rb_incoming` at `place`
@@ -83,21 +76,24 @@ pub fn insert(
     place: Place,
 ) -> Result<Value, Error> {
     let document = this.document();
-    let edit = edit(ruby, this)?;
+    let reach = match place {
+        Place::Child => Reach::Receiver,
+        Place::Before | Place::After | Place::Replace => Reach::Parent,
+    };
+    let edit = edit(ruby, this, reach)?;
     let (key, incoming_doc) = html_node_key(ruby, rb_incoming)?;
     /* The argument is relinked too - `place` changes its parent and siblings, and
      * an adoption removes it from its own document - so a frozen argument is a
      * frozen node being modified. The receiver check alone let it through, which
      * made `a.remove` raise and `span.add_child(a)` not, for the same effect on
-     * `a`. A fragment's children are relinked too - the fragment is spliced -
-     * so each is held to the same rule. */
+     * `a`. What else its move changes is held to the same rule. */
     rb_incoming.check_frozen()?;
-    check_fragment_children_frozen(incoming_doc, key)?;
     /* The argument resolved against its own Document - the checked boundary -
      * and kept as a reference: in the receiver's document it is read through
      * the edit's own borrow, never through a second one. */
     let incoming = node_ref(incoming_doc, key)?;
     let incoming_handle = doc_known(incoming_doc)?;
+    check_incoming_frozen(&incoming_handle, incoming)?;
     /* From another document, the argument's own document is written too, so
      * it is taken for the edit before anything changes ([`Adoption::source`]).
      * Nothing between here and the release runs Ruby. */

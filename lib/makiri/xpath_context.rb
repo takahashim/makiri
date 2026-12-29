@@ -15,6 +15,8 @@ module Makiri
   # ext/makiri/rust/src/glue/xpath_context.rs, ext/makiri/rust/src/bridge/xpath/
   # and ext/makiri/rust/engine/src/xpath/).
   class XPathContext
+    include FrozenCheck
+
     # +#evaluate+ is defined in the extension and runs under the GVL (XPath
     # never releases it), so it cannot corrupt memory under concurrency: the GVL
     # serialises all of +evaluate+ / +register_*+ / +node=+ and any tree
@@ -35,6 +37,7 @@ module Makiri
     # @param bindings [Hash{String, Symbol => Object}]
     # @return [self]
     def register_variables(bindings)
+      check_frozen
       bindings.each { |name, value| register_variable(name, value) }
       self
     end

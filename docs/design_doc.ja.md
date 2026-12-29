@@ -469,11 +469,12 @@ matcher の入口どうしの一致も見る。fuzz のクレートは拡張で�
 
 ### 6.3 Property / 差分 (`spec/invariants/`, `spec/differential/`)
 
-入力を振って不変条件 (namespace、木の形、索引の staleness、serialization、
-text-input 契約) を検査する。あわせて、過去の実装が返していた答えを
-baseline として固定し、現在のビルドと突き合わせる。baseline は再生成せず、
-食い違いは調査対象として扱う。意図した変更なら振る舞いの変更と同じ commit
-で baseline を書き換え、差分として review できるようにする。
+入力を振って不変条件 (namespace、木の形、索引の staleness、`freeze` した
+node の中身、serialization、text-input 契約) を検査する。あわせて、過去の
+実装が返していた答えを baseline として固定し、現在のビルドと突き合わせる。
+baseline は再生成せず、食い違いは調査対象として扱う。意図した変更なら
+振る舞いの変更と同じ commit で baseline を書き換え、差分として review
+できるようにする。
 
 ### 6.4 Conformance と参照実装との差分
 
@@ -599,6 +600,18 @@ HTML の名前テストと HTML の属性では ASCII case を畳み込み、SVG
   同じ node を辿るたびに別の object が返ると、`equal?`・instance variable・
   singleton method・`freeze` といった object 側の状態が黙って失われる。
   NodeSet / Node の比較は引き続き node の identity で行う。
+* node の `freeze` は、Array の `freeze` と同じく浅い。守るのは node が
+  自分で持つもの (要素の子と属性、Document と fragment の子、Attr の値、
+  Text などのデータ) だけで、`freeze` した node の子は編集できる。
+  ただし Array の要素と違って node は親とつながり、Attr は要素の属性その
+  ものである。編集の受け手だけを確かめると、子の `remove` で `freeze` した
+  親の子が減り、要素の `[]=` で `freeze` した Attr の値が変わる。そこで、
+  編集によって中身が変わる node をすべて確かめ、`freeze` されていれば
+  `FrozenError` にする。`freeze` した子を親の `content=` で外すことは
+  できる (外れた子の中身は変わらない)。
+  受け手が `freeze` されていれば、中身が変わるのが別の node でも
+  `FrozenError` にする。`doc.title = "x"` で変わるのは `<title>` の中身
+  だが、`doc` が `freeze` されていればエラーになる。
 * XPath 評価は GVL を解放しない。当初は GVL を解放し、XPath をスレッド間で
   並列に走らせていた (約 3.3 倍にスケールした)。しかし GVL を外した間の
   走査は、共有 document の mutation や、同じ context への並行 evaluate /

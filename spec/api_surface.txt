@@ -39,6 +39,7 @@ class Makiri::Comment < Makiri::Node
   private def path_step(0)
 
 class Makiri::Document < Makiri::Node
+  include Makiri::FrozenCheck
   def self.coerce!(1 req:document)
 
 class Makiri::DocumentFragment < Makiri::Node
@@ -52,6 +53,9 @@ class Makiri::Element < Makiri::Node
   private def path_step(0)
 
 class Makiri::Error < StandardError
+
+module Makiri::FrozenCheck (private_constant)
+  private def check_frozen(0)
 
 module Makiri::HTML
   const CDATA = Makiri::HTML::CDATASection
@@ -98,7 +102,7 @@ class Makiri::HTML::Document < Makiri::Document
   def title=(1 req:text)
   def tree_version(0)
   private def _empty_copy(0)
-  private def ensure_in_head(2 req:css_query,req:tag)
+  private def set_in_head(2 req:css_query,req:tag)
 
 class Makiri::HTML::DocumentFragment < Makiri::DocumentFragment
   include Makiri::HTML::NodeMethods
@@ -500,6 +504,7 @@ class Makiri::XPath::LimitExceeded < Makiri::XPath::SyntaxError
 class Makiri::XPath::SyntaxError < Makiri::Error
 
 class Makiri::XPathContext < Object
+  include Makiri::FrozenCheck
   def self.new(-1)
   def evaluate(1)
   def node=(1)

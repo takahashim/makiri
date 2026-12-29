@@ -221,7 +221,8 @@ bundle exec rake miri              # falloc under Miri
 bundle exec rake verus             # Verus proofs (verus/), `verus:sync` checks the copies
 bundle exec rake rust:exhaustive   # tests that run every input (decode1 vs from_utf8), release
 bundle exec rake bench             # perf vs Nokogiri (runs outside bundle)
-bundle exec rake clean             # wipe the build dir
+bundle exec rake clean             # wipe the build dir + every cargo workspace's target/
+bundle exec rake clobber           # clean + the Lexbor build, pkg/, the built extension, tmp/
 bundle exec ruby -Ilib -r makiri -e 'p Makiri::VERSION'   # smoke load
 ```
 
@@ -297,7 +298,11 @@ edits the baseline in the same commit as the behaviour change.
   `bridge::html::edit` then `HtmlEdit::with_tree` (XML: `begin_edit`,
   `Editing::with_arena`); arguments are converted between the two. The
   insertion rules are written once, in `dom_rules::check`.
-  `inner_html=` is all or nothing.
+  `inner_html=` is all or nothing. A frozen node keeps what it holds, as a
+  frozen Array does, whichever node an edit is called on: a mutator names the
+  other node it changes (`Reach`). A mutator refuses a frozen receiver before
+  anything else; one written in Ruby that works through another node starts
+  with `check_frozen`.
 
 ## Performance (`performance.md`)
 
